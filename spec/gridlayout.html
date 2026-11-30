@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gridnik Poster Motion</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500&family=IBM+Plex+Mono:wght@400;500&family=Inter+Tight:wght@200;300;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: mechanical, Swiss, quiet with a red alarm
+   IDEA: a Crouwel poster you split open cell by cell
+   PICTURE: full-frame 16:9 canvas, one big cell to start
+   COLOUR and TYPE: ink/paper + signal red; Inter Tight + Plex Mono
+   LAYOUT: letterboxed stage; tap a cell to subdivide */
+html,body{margin:0;height:100%;background:#0b0b0b;overflow:hidden}
+body.light{background:#f2f1ec}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair;touch-action:none}
+#inv{position:absolute;left:10px;top:4px;font:12px 'IBM Plex Mono',monospace;color:#888;background:none;border:1px solid #555;padding:6px 10px;cursor:pointer}
+#inv:focus-visible{outline:2px solid #e5322d}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<button id="inv" type="button">invert</button>
+<script>
+{
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+// stage: 16:9 landscape (64×36) or 9:16 portrait (36×64), chosen from the window shape
+let COLS=64,ROWS=36, FR={x:2,y:2,w:60,h:32}, PORTRAIT=false; const MAXD=8;
+function setStage(portrait){PORTRAIT=portrait;
+  if(portrait){COLS=36;ROWS=64;FR={x:2,y:2,w:32,h:60}} else {COLS=64;ROWS=36;FR={x:2,y:2,w:60,h:32}}}
+let U=10,OX=0,OY=0,DPR=1,dark=true;
+const RED='#e5322d';
+// Glyphs: centre-lines on an integer module grid, y up, baseline at 0.
+// Stroke is exactly one module and terminals are square-capped, so every
+// straight ink edge sits on a half-module, i.e. on a grid line once placed.
+const G={
+ g:{p:[[[3,4],[1,4],[0,3],[0,1],[1,0],[3,0]],[[3,4],[3,-1],[2,-2],[0,-2]]]},
+ r:{p:[[[0,0],[0,4]],[[0,3],[1,4],[3,4],[3,3]]]},
+ i:{p:[[[0,0],[0,4]]],d:[[0,6]]},
+ d:{p:[[[3,6],[3,0]],[[3,4],[1,4],[0,3],[0,1],[1,0],[3,0]]]},
+ n:{p:[[[0,0],[0,4]],[[0,3],[1,4],[2,4],[3,3],[3,0]]]},
+ k:{p:[[[0,0],[0,6]],[[0,1],[3,4]],[[1,2],[3,0]]]},
+ o:{p:[[[1,0],[0,1],[0,3],[1,4],[2,4],[3,3],[3,1],[2,0],[1,0]]],c:1},
+ f:{p:[[[3,6],[2,6],[1,5],[1,0]],[[0,4],[3,4]]]},
+ m:{p:[[[0,0],[0,4]],[[0,4],[3,4],[4,3],[4,0]],[[2,4],[2,0]]]},
+ t:{p:[[[1,6],[1,1],[2,0],[3,0]],[[0,4],[3,4]]]},
+ y:{p:[[[0,4],[0,1],[1,0],[3,0]],[[3,4],[3,-1],[2,-2],[0,-2]]]},
+ p:{p:[[[0,-2],[0,4],[2,4],[3,3],[3,1],[2,0],[0,0]]]},
+ e:{p:[[[0,2],[3,2],[3,3],[2,4],[1,4],[0,3],[0,1],[1,0],[3,0]]]},
+ l:{p:[[[0,0],[0,6]]]},
+ s:{p:[[[3,4],[1,4],[0,3],[1,2],[2,2],[3,1],[2,0],[0,0]]]},
+ '0':{p:[[[1,0],[0,1],[0,5],[1,6],[2,6],[3,5],[3,1],[2,0],[1,0]]],c:1},
+ '1':{p:[[[0,6],[1,6],[1,0]]]},
+ '2':{p:[[[0,5],[1,6],[2,6],[3,5],[3,4],[0,1],[0,0],[3,0]]]},
+ '3':{p:[[[0,6],[3,6],[3,4],[2,3],[1,3]],[[2,3],[3,2],[3,1],[2,0],[0,0]]]},
+ '4':{p:[[[3,0],[3,6],[0,2],[3,2]]]},
+ '5':{p:[[[3,6],[0,6],[0,3],[2,3],[3,2],[3,1],[2,0],[0,0]]]},
+ '6':{p:[[[3,6],[1,6],[0,5],[0,1],[1,0],[2,0],[3,1],[3,2],[2,3],[0,3]]]},
+ '7':{p:[[[0,6],[3,6],[3,4],[1,2],[1,0]]]},
+ '8':{p:[[[1,3],[0,4],[0,5],[1,6],[2,6],[3,5],[3,4],[2,3],[1,3],[0,2],[0,1],[1,0],[2,0],[3,1],[3,2],[2,3]]],c:1},
+ '9':{p:[[[3,3],[1,3],[0,4],[0,5],[1,6],[2,6],[3,5],[3,1],[2,0],[0,0]]]},
+};
+const STROKE=1.0;
+const axial=(a,b)=>a[0]===b[0]||a[1]===b[1];
+// ink box in modules: [xmin,xmax,ymin,ymax]
+function gBox(ch){const d=G[ch],q=[...d.p.flat(),...(d.d||[])];
+  const xs=q.map(v=>v[0]),ys=q.map(v=>v[1]);
+  return [Math.min(...xs)-0.5,Math.max(...xs)+0.5,Math.min(...ys)-0.5,Math.max(...ys)+0.5]}
+function drawGlyph(ch,x,y,g,col){       // x,y = baseline/centre-line origin in px, g = px per module
+  const d=G[ch]; if(!d) return;
+  ctx.save(); ctx.strokeStyle=col; ctx.fillStyle=col; ctx.lineWidth=STROKE*g;
+  ctx.lineJoin='miter'; ctx.miterLimit=4;
+  for(const pl of d.p){ ctx.beginPath();
+    const n=pl.length; ctx.lineCap=(axial(pl[0],pl[1])&&axial(pl[n-2],pl[n-1]))?'square':'butt';
+    pl.forEach((q,i)=>{const px=x+q[0]*g,py=y-q[1]*g; i?ctx.lineTo(px,py):ctx.moveTo(px,py)});
+    if(d.c) ctx.closePath(); ctx.stroke(); }
+  if(d.d) for(const q of d.d) ctx.fillRect(x+(q[0]-0.5)*g,y-(q[1]+0.5)*g,g,g);
+  ctx.restore();
+}
+
+// ---------- copy ----------
+// words use only letters the alphabet draws: d e f g i k l m n o p r s t y + digits
+const WORDS=['grid','form','type','line','1967','font','sign','mode','kern','print','prism','modern',
+ 'poster','offset','step','rule','metro','tempo','index','point','dots','strip','pixel'
+].filter(w=>[...w].every(ch=>G[ch]));
+// codes: generated per round, so headlines and body copy never repeat
+const RN=n=>Math.floor(Math.random()*n), PADN=(v,n)=>String(v).padStart(n,'0');
+const LET='ABCDEFGHJKLMNPRSTUVWXYZ', HEX='0123456789ABCDEF';
+const rl=(n=1)=>Array.from({length:n},()=>LET[RN(LET.length)]).join('');
+const rh=n=>Array.from({length:n},()=>HEX[RN(16)]).join('');
+const TOK=[
+ ()=>`${rl(2)}-${PADN(RN(10000),4)}`, ()=>`${rl()}${RN(10)}.${PADN(RN(100),2)}`, ()=>`0x${rh(4)}`,
+ ()=>`${PADN(RN(24),2)}:${PADN(RN(60),2)}:${PADN(RN(60),2)}`, ()=>`${rl(3)}/${PADN(RN(100),2)}`,
+ ()=>`N${(50+Math.random()*2).toFixed(4)}`, ()=>`W${(Math.random()*0.5).toFixed(4)}`,
+ ()=>`${RN(90)}°`, ()=>`${(Math.random()*9).toFixed(1)}U`, ()=>`#${PADN(RN(1000),3)}`,
+ ()=>`${rl()}${PADN(RN(100),2)}×${PADN(RN(100),2)}`, ()=>`${rh(2)}·${rh(2)}·${rh(2)}`,
+ ()=>`SEQ ${PADN(RN(1000),4)}`, ()=>`L${RN(9)}/${rl()}${RN(10)}`, ()=>`${PADN(RN(100000),5)}`,
+];
+const tok=()=>TOK[RN(TOK.length)]();
+const HEAD_FMT=[
+ ()=>[`REF ${rl(2)}-${PADN(RN(10000),4)}`,`${rl(3)}/${PADN(RN(100),2)}.${rl()}${RN(10)}`],
+ ()=>[`SEQ ${PADN(RN(1000),4)}–${PADN(RN(1000),4)}`,`0x${rh(6)}`],
+ ()=>[`N${(50+Math.random()*2).toFixed(4)}`,`W${(Math.random()*0.5).toFixed(4)}`],
+ ()=>[`${rl()}${RN(10)}·${rl()}${RN(10)}·${rl()}${RN(10)}`,`${rl(2)}${PADN(RN(1000),3)}-${rl()}`],
+ ()=>[`MOD ${(Math.random()*9+1).toFixed(1)}U / ${RN(90)}°`,`${rl(4)}-${PADN(RN(100),2)}`],
+ ()=>[`${PADN(RN(24),2)}:${PADN(RN(60),2)}:${PADN(RN(60),2)}`,`${rl(2)} ${PADN(RN(100000),5)}`],
+ ()=>[`CELL ${rl()}${RN(10)} → ${rl()}${RN(10)}`,`${PADN(RN(100),2)}×${PADN(RN(100),2)} / L${RN(9)}`],
+ ()=>[`${rh(4)}-${rh(4)}`,`${rl(3)}${RN(10)} ${rl(2)}`],
+];
+const nextHead=()=>HEAD_FMT[RN(HEAD_FMT.length)]();
+const nextPara=()=>Array.from({length:48},tok).join(' ');
+// deal from shuffled decks so nothing repeats until the pool runs out
+function deck(arr){let d=[];return()=>{if(!d.length){d=arr.slice();for(let i=d.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[d[i],d[j]]=[d[j],d[i]]}}return d.pop()}}
+const nextWord=deck(WORDS);
+const SMALL=['MODULE .. 2.0U','STROKE .. 1.0G','X-HGT ... 4G','ASCENT .. 6G',
+ 'DESCENT . -2G','CHAMFER . 45°','JOIN .... MITRE','TERM .... SQUARE'];
+
+// ---------- helpers ----------
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const eOut=p=>1-Math.pow(1-clamp(p),3);
+const R=Math.random, pick=a=>a[Math.floor(R()*a.length)];
+const inkA=a=>dark?`rgba(240,239,232,${a})`:`rgba(12,12,12,${a})`;
+const papA=a=>dark?`rgba(11,11,11,${a})`:`rgba(242,241,236,${a})`;
+const paper=()=>dark?'#0b0b0b':'#f2f1ec';
+const PX=x=>OX+x*U, PY=y=>OY+y*U, SN=v=>Math.round(v)+.5;
+function blinkOut(to){return to<0||(to<0.3&&Math.floor(to*28)%2===0)}
+// small text: DIN. Bahnschrift is Windows' own DIN 1451; Barlow Semi Condensed is the cross-platform stand-in
+const DIN=`'Bahnschrift SemiCondensed','Bahnschrift','DIN 2014','DIN Next','D-DIN','Barlow Semi Condensed',sans-serif`;
+function mono(sz,w=400){ctx.font=`${w} ${sz*1.12*U}px ${DIN}`}
+function sans(sz,w=300){ctx.font=`${w} ${sz*U}px 'Inter Tight','Helvetica Neue',Arial,sans-serif`}
+// wrap by measured width (px) in the current ctx.font
+function wrapW(text,maxPx){const out=[];let l='';for(const w of text.split(' ')){const t=l?l+' '+w:w;if(l&&ctx.measureText(t).width>maxPx){out.push(l);l=w}else l=t}if(l)out.push(l);return out}
+// colour for content in a cell: knocked out of a red panel, or plain ink
+const fg=(c,a=1)=>c.red==='panel'?papA(a):inkA(a);
+const now=()=>performance.now()/1000;
+
+// ---------- state ----------
+let S=null, sceneIdx=0;
+// ink extents of a glyph in g units (centre-lines ± half stroke)
+function gFit(c,ch){const b=gBox(ch);return Math.min(4,Math.floor(Math.min(c.w/(b[1]-b[0]),c.h/(b[3]-b[2]))))}
+const NUMW=9;   // two digits: 4 + gap 1 + 4 modules
+function nFit(c){return Math.min(3,Math.floor(Math.min(c.w/NUMW,c.h/7)))}
+function fits(it,c){
+  switch(it.t){
+    case 'glyph':return gFit(c,it.ch)>=1;
+    case 'head':return c.w>=16&&c.h>=5;
+    case 'num':return nFit(c)>=1;
+    case 'spec':return c.w>=9&&c.h>=7;
+    case 'para':return c.w>=9&&c.h>=4;
+  } return true;
+}
+function filler(c){
+  const a=c.w*c.h;
+  if(R()<0.22) return {t:'redpanel'};
+  if(a<20) return {t:pick(['sq','label','sq'])};
+  return {t:pick(['tilde','tilde','hatch','label','aster'])};
+}
+function decorate(c){
+  c.dir=pick([[0,-1],[-1,0],[0,1],[1,0]]); c.corner=Math.floor(R()*4); c.flip=R()<0.5;
+  c.trans=R()<0.5?'slide':'wipe'; c.wc=Math.floor(R()*4);   // large text: stepped slide or diagonal wipe from a corner
+  c.exitOff=R()*0.4; c.born=now();
+  // large text is flush left or right: hug the frame edge it touches, otherwise pick
+  const L=c.x===FR.x, Rt=c.x+c.w===FR.x+FR.w;
+  c.align=L&&!Rt?'l':Rt&&!L?'r':(R()<0.5?'l':'r');
+  const t=c.content.t;
+  if(t==='redpanel'){c.red='panel';c.content={t:pick(['label','sq','tilde','none'])}}
+  else if(t==='glyph'||t==='num') c.red=c.red??(R()<0.3?'panel':0);
+  else if(t==='head'||t==='spec'||t==='para'||t==='label') c.red=c.red??(R()<0.45?'text':0);
+  else c.red=c.red??0;
+  if(c.content.t==='glyph'){const b=gBox(c.content.ch); c.g=gFit(c,c.content.ch);
+    // origin in grid units: ink flush to the chosen side and to the cell floor
+    c.ox=c.align==='l'?c.x-b[0]*c.g:c.x+c.w-b[1]*c.g; c.base=c.y+c.h+b[2]*c.g;}
+}
+function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(R()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function newScene(){
+  // word, headline, paragraph and numeral are dealt independently each round
+  const w=nextWord(); sceneIdx++;
+  const W={w,h:nextHead(),p:nextPara(),n:String(Math.floor(Math.random()*99)+1).padStart(2,'0')};
+  // everything goes in one shuffled queue; the opening cell takes any letter, the numeral or the headline
+  const q=shuffle([...[...W.w].map(ch=>({t:'glyph',ch})),{t:'head'},{t:'num'},{t:'spec'},{t:'para'}]);
+  const oi=q.findIndex(it=>it.t==='glyph'||it.t==='num'||it.t==='head');
+  const first=q.splice(oi,1)[0];
+  const root={...FR,depth:0,content:first}; decorate(root);   // red, alignment and entrance all left to chance
+  const t=now();
+  // frame draws from a random corner, clockwise or anticlockwise
+  const C=[[FR.x,FR.y],[FR.x+FR.w,FR.y],[FR.x+FR.w,FR.y+FR.h],[FR.x,FR.y+FR.h]];
+  let k=Math.floor(R()*4), dir=R()<0.5?1:-1; const fr=[];
+  for(let i=0;i<4;i++){const p0=C[(k+i*dir+8)%4],p1=C[(k+(i+1)*dir+8)%4];
+    fr.push({x1:p0[0],y1:p0[1],x2:p1[0],y2:p1[1],born:t+i*0.05,frame:1})}
+  S={W,queue:q,leaves:[root],splits:fr,exitAt:null,maxD:0,start:t,full:false};
+  root.born=t+0.25;
+}
+function takeFor(c){
+  const i=S.queue.findIndex(it=>fits(it,c));
+  return i>=0?S.queue.splice(i,1)[0]:filler(c);
+}
+// a tap splits twice: the cell, then both halves.
+// cut = {vert, rev} from a swipe: the split line follows the swipe and grows in its direction.
+function split(c,delay=0,primary=true,cut=null){
+  if(S.exitAt&&primary) return;
+  if(S.full&&primary){S.exitAt=now();return}   // the max level holds on screen; the next gesture refreshes
+  const canV=c.w>=4, canH=c.h>=4;
+  if(!canV&&!canH){if(primary)S.exitAt=now()+0.3;return}
+  let vert=c.w/c.h>1.25?true:c.h/c.w>1.25?false:R()<0.5;
+  if(cut){ if(cut.vert?!canV:!canH){ if(!primary)return; } else vert=cut.vert; }
+  if(vert&&!canV)vert=false; if(!vert&&!canH)vert=true;
+  const L=vert?c.w:c.h, FRAC=[1/2,1/3,2/3,1/4,3/4,2/5,3/5];
+  let s=(cut&&cut.s!=null&&cut.vert===vert)?cut.s:Math.round(L*pick(FRAC)/2)*2; s=Math.max(2,Math.min(L-2,s));
+  const d=c.depth+1;
+  const A=vert?{x:c.x,y:c.y,w:s,h:c.h,depth:d}:{x:c.x,y:c.y,w:c.w,h:s,depth:d};
+  const B=vert?{x:c.x+s,y:c.y,w:c.w-s,h:c.h,depth:d}:{x:c.x,y:c.y+s,w:c.w,h:c.h-s,depth:d};
+  const ln=vert?{x1:c.x+s,y1:c.y,x2:c.x+s,y2:c.y+c.h,born:now()+delay}:{x1:c.x,y1:c.y+s,x2:c.x+c.w,y2:c.y+s,born:now()+delay};
+  if(cut&&cut.rev){[ln.x1,ln.x2]=[ln.x2,ln.x1];[ln.y1,ln.y2]=[ln.y2,ln.y1]}
+  S.splits.push(ln);
+  // the clicked content moves into the child that can hold it; the other takes the next item that fits
+  const X=c.content, keep=!['sq','label','tilde','hatch','aster','none'].includes(X.t);
+  const kids=[A,B].sort((a,b)=>b.w*b.h-a.w*a.h);
+  let home=null;
+  if(keep){home=kids.find(k=>fits(X,k)); if(home){home.content=X;home.red=c.red}else S.queue.unshift(X)}
+  for(const k of [A,B]) if(!k.content) k.content=takeFor(k);
+  [A,B].forEach(k=>decorate(k));
+  [A,B].forEach(k=>k.born=now()+delay);
+  if(home) home.born+=0.12; else kids[1].born+=0.12;
+  const i=S.leaves.indexOf(c); S.leaves.splice(i,1,A,B);
+  // keep red as an accent: panels never touch, at most two on screen
+  const touch=(a,b)=>a!==b&&a.x<=b.x+b.w&&b.x<=a.x+a.w&&a.y<=b.y+b.h&&b.y<=a.y+a.h&&
+    ((a.x<b.x+b.w&&b.x<a.x+a.w)||(a.y<b.y+b.h&&b.y<a.y+a.h));
+  for(const k of [A,B]) if(k.red==='panel'){
+    const reds=S.leaves.filter(l=>l.red==='panel'&&l!==k);
+    if(reds.length>=2||reds.some(r=>touch(r,k))) k.red=0;
+  }
+  S.maxD=Math.max(S.maxD,d);
+  if(primary){const sub=i=>cut?{vert:cut.vert,rev:cut.rev,s:cut.kidS?cut.kidS[i]:null}:null;
+    split(A,0.3,false,sub(0));split(B,0.3,false,sub(1))}
+  if(d>=MAXD) S.full=true;
+}
+
+// ---------- painters: each gets cell, ti (since born), to (since exit) ----------
+function panel(c,ti,to){
+  if(c.red!=='panel')return;
+  // no blink on exit: big fields strobing reads as a fault. Retract in steps to the edge it came from.
+  let p=Math.ceil(clamp(ti/0.25)*6)/6; const d=c.dir;
+  if(to>0){ p=1-Math.ceil(clamp((to-0.1)/0.3)*6)/6; if(p<=0)return; }
+  let x=c.x,y=c.y,w=c.w,h=c.h;
+  if(d[0]){w=c.w*p; if(d[0]>0)x=c.x+c.w-w} else {h=c.h*p; if(d[1]>0)y=c.y+c.h-h}
+  ctx.fillStyle=RED; ctx.fillRect(PX(x)+1,PY(y)+1,w*U-1,h*U-1);
+}
+// detailed ruler along a horizontal cell edge: ticks at 1/4, 1/2, 1, 5 and 10 grid units,
+// numbered every 5. dir = 1 hangs down from the edge, -1 stands up from it. p = drawn fraction.
+function ruler(x0,y0,len,dir,p,c){
+  const step=U*0.25>=3?0.25:U*0.5>=3?0.5:1, n=Math.round(len/step), shown=Math.floor(n*p);
+  const T=[[10,1.05,0.75],[5,0.75,0.7],[1,0.42,0.55],[0.5,0.26,0.42],[0.25,0.15,0.3]];
+  const ey=SN(PY(y0));
+  for(const [m,L,a] of T){
+    ctx.strokeStyle=fg(c,a); ctx.lineWidth=1; ctx.beginPath();
+    for(let k=1;k<Math.min(shown+1,n);k++){
+      const v=k*step; if(Math.abs(v/m-Math.round(v/m))>1e-6) continue;
+      // skip if a longer tier already owns this position
+      if(T.some(t=>t[0]>m&&Math.abs(v/t[0]-Math.round(v/t[0]))<1e-6)) continue;
+      const x=SN(PX(x0+v)); ctx.moveTo(x,ey); ctx.lineTo(x,ey+dir*L*U);
+    }
+    ctx.stroke();
+  }
+  if(U*0.3>=6){ mono(0.3); ctx.fillStyle=fg(c,0.65);
+    for(let v=5;v<len-0.5&&v<=shown*step;v+=5) ctx.fillText(String(v),PX(x0+v)+2,ey+dir*0.95*U+(dir>0?0.25*U:0)); }
+}
+const SLIDE_EXP=7.0;   // ease-out exponent: higher = faster launch, longer drift into place
+function slideOff(span,p){return span*Math.pow(1.0-clamp(p),SLIDE_EXP)}
+// diagonal wipe: reveal everything within u+v <= d of corner c.wc, d stepped in whole grid units.
+// p<1 also draws a thin red leading edge along the 45° front.
+function wipeDraw(c,p,paint){
+  p=clamp(p); const D=c.w+c.h, d=Math.ceil(p*p*(3-2*p)*D);
+  const rx=c.wc&1, ry=c.wc&2;
+  const P=(u,v)=>[PX(rx?c.x+c.w-u:c.x+u),PY(ry?c.y+c.h-v:c.y+v)];
+  ctx.save(); ctx.beginPath(); ctx.rect(PX(c.x),PY(c.y),c.w*U,c.h*U); ctx.clip();
+  ctx.beginPath(); ctx.moveTo(...P(0,0)); ctx.lineTo(...P(d,0)); ctx.lineTo(...P(0,d)); ctx.closePath();
+  ctx.save(); ctx.clip(); paint(); ctx.restore();
+  if(d<D){ ctx.strokeStyle=c.red==='panel'?papA(1):RED; ctx.lineWidth=2; ctx.beginPath();
+    ctx.moveTo(...P(d,0)); ctx.lineTo(...P(0,d)); ctx.stroke(); }
+  ctx.restore();
+}
+function glyphCell(c,ti,to){
+  const ch=c.content.ch, d=G[ch], g=c.g*U;
+  const gx=PX(c.ox), gy=PY(c.base);
+  const span=c.dir[0]?c.w:c.h; let off=0; const t=ti-0.15;
+  if(t<0) return;
+  if(c.trans==='wipe'){
+    const p=to>0?1-to/0.35:t/0.6; if(p<=0) return;
+    wipeDraw(c,p,()=>drawGlyph(ch,gx,gy,g,fg(c)));
+  } else {
+  // half-unit steps, rounded toward home on a quadratic ease: lands cleanly instead of hanging one unit out then snapping
+  if(t<0.9) off=slideOff(span,t/0.9);
+  else if(to>0){ if(to>0.35) return; off=-Math.ceil(span*eOut(to/0.35)); }
+  ctx.save(); ctx.beginPath(); ctx.rect(PX(c.x),PY(c.y),c.w*U,c.h*U); ctx.clip();
+  drawGlyph(ch,gx+c.dir[0]*off*U,gy+c.dir[1]*off*U,g,fg(c));
+  ctx.restore();
+  }
+  // small bits follow
+  if(t>0.65&&blinkOut(to)){
+    const tt=t-0.65;
+    // ruler
+    ruler(c.x,c.y,c.w,1,clamp(tt/0.6),c);
+    // guides
+    if(tt>0.15){const p=eOut((tt-0.15)/0.4), base=c.base+0.5*c.g, xh=c.base-4.5*c.g;
+      ctx.save(); ctx.strokeStyle=fg(c,0.4); ctx.setLineDash([2,3]); ctx.beginPath();
+      ctx.moveTo(PX(c.x),SN(PY(xh))); ctx.lineTo(PX(c.x+c.w*p),SN(PY(xh))); ctx.stroke();
+      ctx.setLineDash([]); ctx.strokeStyle=fg(c,0.6); ctx.beginPath();
+      ctx.moveTo(PX(c.x+c.w),SN(PY(base))); ctx.lineTo(PX(c.x+c.w*(1-p)),SN(PY(base))); ctx.stroke(); ctx.restore();
+      if(tt>0.55&&c.w>=6){mono(0.42); ctx.fillStyle=fg(c,0.7);
+        // guide tags sit on the side away from the flush letter
+        const r=c.align==='l', tx=r?PX(c.x+c.w-0.3):PX(c.x+0.3); ctx.textAlign=r?'right':'left';
+        ctx.fillText('BL',tx,PY(base-0.25)); ctx.fillText('XH',tx,Math.max(PY(xh-0.25),PY(c.y+0.75))); ctx.textAlign='left'}}
+    // label
+    if(tt>0.3&&c.w>=7){mono(0.48); const lbl=`${ch.toUpperCase()} · L${c.depth} · ${c.w}×${c.h}`, lw=ctx.measureText(lbl).width;
+      typeAt(c,c.align==='l'?PX(c.x+c.w-0.6)-lw:PX(c.x+0.6),PY(c.y+1.7),lbl,`${ch.toUpperCase()} · L${c.depth} · ${c.w}×${c.h}`,0.48,tt-0.3,to,40,c.red==='panel'?papA(0.85):c.red?RED:inkA(0.85));}
+  }
+}
+function typeAt(c,x,y,s,sz,ti,to,cps,col){
+  if(!blinkOut(to)||ti<0)return;
+  const n=Math.min(s.length,Math.floor(ti*cps)); mono(sz); ctx.fillStyle=col;
+  const t=s.slice(0,n); ctx.fillText(t,x,y);
+  if(n<s.length){const w=ctx.measureText(t).width; ctx.fillRect(x+w+1,y-sz*U*0.8,sz*U*0.55,sz*U*0.9)}
+}
+function headCell(c,ti,to){
+  if(c.trans==='wipe'){ const p=to>0?1-to/0.4:ti/0.55; if(p<=0)return;
+    return wipeDraw(c,p,()=>headText(c,1e9)); }
+  if(!blinkOut(to))return;
+  headText(c,ti);
+}
+function headText(c,ti){
+  const lines=S.W.h;
+  sans(1,600); const wmax=Math.max(...lines.map(l=>ctx.measureText(l).width))/U;
+  const sz=Math.min(5.5,(c.w-2)/wmax,(c.h-1.6)/2.5);
+  const y0=c.y+0.8+sz*0.9; let t=ti*34;
+  lines.forEach((ln,i)=>{
+    const n=Math.max(0,Math.min(ln.length,Math.floor(t))); t-=ln.length+4;
+    sans(sz,i?600:200); ctx.fillStyle=(c.red==='text'&&i===1)?RED:fg(c); const y=PY(y0+i*sz*1.25);
+    const x=c.align==='l'?c.x+1:c.x+c.w-1-ctx.measureText(ln).width/U;
+    ctx.fillText(ln.slice(0,n),PX(x),y);
+    if(n>0&&n<ln.length){const w=ctx.measureText(ln.slice(0,n)).width; ctx.fillRect(PX(x)+w+3,y-sz*0.78*U,0.16*U,sz*0.9*U)}
+  });
+}
+function numCell(c,ti,to){
+  const n=S.W.n, gm=nFit(c), g=gm*U;
+  let dy=0; const t=ti-0.15; if(t<0)return;
+  const by=PY(c.y+c.h-0.5*gm);
+  const ds=[...n], lo=gBox(ds[0])[0], hi=(ds.length-1)*5+gBox(ds[ds.length-1])[1];
+  const x0=c.align==='l'?PX(c.x-lo*gm):PX(c.x+c.w-hi*gm);
+  const paint=d=>ds.forEach((ch,i)=>drawGlyph(ch,x0+i*5*g,by-d*U,g,fg(c)));
+  if(c.trans==='wipe'){ const p=to>0?1-to/0.3:t/0.4; if(p<=0)return; return wipeDraw(c,p,()=>paint(0)); }
+  if(t<0.7) dy=slideOff(c.h,t/0.7);
+  if(to>0){ if(to>0.3)return; dy=-Math.ceil(c.h*eOut(to/0.3)); }
+  ctx.save(); ctx.beginPath(); ctx.rect(PX(c.x),PY(c.y),c.w*U,c.h*U); ctx.clip();
+  paint(dy);
+  ctx.restore();
+}
+function specCell(c,ti,to){
+  if(!blinkOut(to))return;
+  ctx.strokeStyle=c.red?RED:fg(c,0.6); ctx.lineWidth=c.red?2:1; ctx.beginPath();
+  ctx.moveTo(PX(c.x+0.8),SN(PY(c.y+1.2))); ctx.lineTo(PX(c.x+0.8+(c.w-1.6)*eOut(ti/0.4)),SN(PY(c.y+1.2))); ctx.stroke();
+  mono(0.48);
+  // two columns: name left, value right-aligned, a dotted leader once both are in
+  const xl=PX(c.x+0.8), xr=PX(c.x+c.w-0.8);
+  SMALL.slice(0,Math.floor((c.h-2)/0.95)).forEach((s,i)=>{
+    const [nm,val]=s.split(/\s\.+\s/), y=PY(c.y+2.5+i*0.95), tot=nm.length+val.length;
+    const n=Math.floor(clamp(ti*1.8-i*0.18-0.2)*tot), col=(c.red==='text'&&i%3===0)?RED:fg(c,0.8);
+    ctx.fillStyle=col; ctx.textAlign='left'; ctx.fillText(nm.slice(0,n),xl,y);
+    if(n>nm.length){ctx.textAlign='right'; ctx.fillText(val.slice(0,n-nm.length),xr,y); ctx.textAlign='left'}
+    if(n>=tot){const a=xl+ctx.measureText(nm).width+4, b=xr-ctx.measureText(val).width-4;
+      if(b>a){ctx.save();ctx.strokeStyle=fg(c,0.3);ctx.setLineDash([1,3]);ctx.beginPath();ctx.moveTo(a,SN(y-1));ctx.lineTo(b,SN(y-1));ctx.stroke();ctx.restore()}}
+  });
+}
+function paraCell(c,ti,to){
+  if(!blinkOut(to))return;
+  mono(0.5);
+  const lines=wrapW(S.W.p,(c.w-1.6)*U).slice(0,Math.floor((c.h-1)/0.95));
+  const shown=ti*9; ctx.fillStyle=c.red==='text'?RED:fg(c,0.75);
+  lines.forEach((l,i)=>{if(i>shown)return;const n=Math.floor(clamp(shown-i)*l.length);ctx.fillText(l.slice(0,n),PX(c.x+0.8),PY(c.y+1.5+i*0.95))});
+}
+function tildeCell(c,ti,to){
+  // quick diagonal sweep: 0.4s in, 0.25s out, each character fading up as the front passes
+  let p=eOut(ti/0.4); if(to>0){if(to>0.25)return;p=1-to/0.25}
+  const w=Math.max(1,c.w-1),h=Math.max(1,c.h-1), lim=p*(w+h-2+1.5);
+  mono(0.62); ctx.textAlign='center'; const word=S.W.w;
+  const hide=[...word].map((ch,i)=>[(i*3+1)%w,(i*4+2)%h,ch]);
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const ii=c.corner&1?w-1-i:i, jj=c.corner&2?h-1-j:j, k=lim-(ii+jj); if(k<=0)continue;
+    const fade=clamp(k/0.75), front=k<2, hid=hide.find(q=>q[0]===i&&q[1]===j);
+    ctx.fillStyle=hid?(c.red==='panel'?papA(fade):RED):fg(c,(front?0.95:0.42)*fade);
+    ctx.fillText(hid?hid[2]:((i+j)%5===0?'·':'~'),PX(c.x+1+i),PY(c.y+1.25+j));
+  }
+  ctx.textAlign='left';
+}
+function hatchCell(c,ti,to){
+  let n=Math.floor((c.w+c.h)*eOut(ti/0.7));
+  if(to>0){ n=Math.floor((c.w+c.h)*(1-clamp(to/0.35))); if(n<=1)return; }   // un-hatch instead of blinking
+  ctx.save(); ctx.beginPath(); ctx.rect(PX(c.x)+1,PY(c.y)+1,c.w*U-2,c.h*U-2); ctx.clip();
+  ctx.strokeStyle=fg(c,0.3); ctx.lineWidth=1; ctx.beginPath();
+  for(let k=1;k<n;k++){ if(c.flip){ctx.moveTo(PX(c.x+c.w-k),PY(c.y));ctx.lineTo(PX(c.x+c.w-k+c.h),PY(c.y+c.h))}
+    else{ctx.moveTo(PX(c.x+k),PY(c.y));ctx.lineTo(PX(c.x+k-c.h),PY(c.y+c.h))} }
+  ctx.stroke(); ctx.restore();
+}
+function labelCell(c,ti,to){
+  if(c.w<5||c.h<2){return sqCell(c,ti,to)}
+  const col=String.fromCharCode(65+Math.floor((c.x-FR.x)/4)), row=Math.floor((c.y-FR.y)/2)+1;
+  typeAt(c,PX(c.x+0.6),PY(c.y+1.2),c.w>=9?`${col}${row} · ${c.w}×${c.h}`:`${col}${row}`,0.45,ti,to,30,c.red==='text'?RED:fg(c,0.85));
+  if(!blinkOut(to))return;
+  ruler(c.x,c.y+c.h,c.w,-1,clamp(ti/0.6),c);
+}
+// smallest mark: an outline, either a square or a corner triangle (45° edge facing into the cell),
+// half a unit in from a corner
+function sqCell(c,ti,to){
+  if(!blinkOut(to)||ti<0.1)return;
+  if(c.tri===undefined) c.tri=Math.random()<0.5;
+  const s=Math.min(0.8,c.w*0.4,c.h*0.4), f=[0.3,1.4,1.0][Math.min(2,Math.floor((ti-0.1)/0.05))], z=s*f*U;
+  ctx.strokeStyle=c.red==='panel'?papA(1):(c.flip?RED:inkA(1)); ctx.lineWidth=Math.max(1,0.04*U);
+  const lw=ctx.lineWidth, m=0.5;
+  if(!c.tri){
+    const cx=PX(c.x+m+s/2), cy=PY(c.y+m+s/2);
+    ctx.strokeRect(cx-z/2+lw/2,cy-z/2+lw/2,z-lw,z-lw);
+  } else {
+    const rx=c.corner&1, ry=c.corner&2, dx=rx?-1:1, dy=ry?-1:1;
+    const x=PX(rx?c.x+c.w-m:c.x+m)+dx*lw/2, y=PY(ry?c.y+c.h-m:c.y+m)+dy*lw/2, k=z-lw*1.7;
+    ctx.lineJoin='miter'; ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+dx*k,y); ctx.lineTo(x,y+dy*k); ctx.closePath(); ctx.stroke();
+  }
+}
+// asterisk built on the grid: centred on a cross, orthogonal arms to ±r, diagonals to (±a,±a),
+// flat cut ends, strokes snapping in one at a time
+function asterCell(c,ti,to){
+  if(Math.min(c.w,c.h)<8) return sqCell(c,ti,to);   // too small to read cleanly: just a square
+  if(!blinkOut(to))return;
+  const r=Math.max(1,Math.min(4,Math.floor(Math.min(c.w,c.h)/2)-1)), a=Math.max(1,Math.round(r*0.75));
+  const cx=Math.round(c.x+c.w/2), cy=Math.round(c.y+c.h/2), sw=Math.max(0.5,r/4)*U;
+  const arms=[[0,r,0,-r],[-r,0,r,0],[-a,a,a,-a],[-a,-a,a,a]];
+  const n=Math.min(arms.length,Math.floor(ti/0.07)+1);
+  ctx.save(); ctx.strokeStyle=c.red==='panel'?papA(1):RED; ctx.lineWidth=sw; ctx.lineCap='butt';
+  for(let i=0;i<n;i++){const q=arms[i]; ctx.beginPath(); ctx.moveTo(PX(cx+q[0]),PY(cy+q[1])); ctx.lineTo(PX(cx+q[2]),PY(cy+q[3])); ctx.stroke();}
+  ctx.restore();
+}
+const PAINT={glyph:glyphCell,head:headCell,num:numCell,spec:specCell,para:paraCell,tilde:tildeCell,hatch:hatchCell,label:labelCell,sq:sqCell,aster:asterCell,none:()=>{}};
+
+function splitLine(s,ti,to){
+  if(ti<0)return;
+  let p=Math.floor(eOut(ti/0.3)*40)/40;
+  if(to>0){if(to>0.4)return;p=1-Math.floor(eOut(to/0.4)*40)/40}
+  ctx.strokeStyle=inkA(0.85); ctx.lineWidth=1; ctx.beginPath();
+  ctx.moveTo(SN(PX(s.x1)),SN(PY(s.y1)));
+  ctx.lineTo(SN(PX(s.x1+(s.x2-s.x1)*p)),SN(PY(s.y1+(s.y2-s.y1)*p))); ctx.stroke();
+  if(ti<0.3&&to<0){ctx.fillStyle=RED;const x=PX(s.x1+(s.x2-s.x1)*p),y=PY(s.y1+(s.y2-s.y1)*p);ctx.fillRect(x-3,y-3,6,6)}
+}
+function footer(t,to){
+  if(!blinkOut(to))return;
+  mono(0.45); ctx.fillStyle=inkA(0.6);
+  const s=S.full?(PORTRAIT?`LEVEL ${MAXD} · TAP TO REFRESH`:`${S.leaves.length} CELLS · LEVEL ${MAXD} REACHED · TAP TO REFRESH`):(PORTRAIT?`${S.leaves.length} CELL${S.leaves.length>1?'S':''} · TAP OR SWIPE`:`${S.leaves.length} CELL${S.leaves.length>1?'S':''} · TAP OR SWIPE A CELL TO SUBDIVIDE · ${MAXD} LEVELS REFRESH`);
+  if(S.full) ctx.fillStyle=RED;
+  ctx.fillText(s.slice(0,Math.floor(t*60)),PX(FR.x),PY(ROWS-0.7)); ctx.fillStyle=inkA(0.6);
+  // level meter: five squares, red as they fill
+  ctx.textAlign='right'; ctx.fillText('LEVEL',PX(FR.x+FR.w-MAXD-1),PY(ROWS-0.7)); ctx.textAlign='left';
+  for(let i=0;i<MAXD;i++){const x=PX(FR.x+FR.w-MAXD+i),y=PY(ROWS-1.25),s=0.6*U;
+    ctx.lineWidth=1; ctx.strokeStyle=inkA(0.6); ctx.strokeRect(SN(x),SN(y),s-1,s-1);   // every level: outlined square
+    if(i<S.maxD){const k=Math.max(2,Math.round(s*0.25));ctx.fillStyle=RED;ctx.fillRect(x+k,y+k,s-2*k,s-2*k)}}   // reached: red inset square
+}
+
+// ---------- wire crosses (never scaled or wiped) ----------
+function crosses(t){
+  ctx.lineWidth=1;
+  for(let j=0;j<=ROWS;j+=2)for(let i=0;i<=COLS;i+=2){
+    let a=dark?0.22:0.25;
+    for(const c of S.leaves){ if(c.content.t!=='glyph')continue; const dt=t-c.born-0.15;
+      if(dt>0.45&&dt<1.1&&i>=c.x&&i<=c.x+c.w&&j>=c.y&&j<=c.y+c.h) a=Math.max(a,0.85*(1-(dt-0.45)/0.65))}
+    ctx.strokeStyle=inkA(a); const x=SN(PX(i)),y=SN(PY(j)),s=Math.max(1,0.07*U);
+    ctx.beginPath(); ctx.moveTo(x-s,y); ctx.lineTo(x+s,y); ctx.moveTo(x,y-s); ctx.lineTo(x,y+s); ctx.stroke();
+  }
+}
+
+// ---------- frame ----------
+function resize(){
+  DPR=Math.min(2,window.devicePixelRatio||1);
+  const w=innerWidth,h=innerHeight; cv.width=w*DPR; cv.height=h*DPR;
+  // portrait on tall screens; on a desktop-sized window the stage fills ~75% and sits inside it
+  const portrait=h>w*1.05;
+  if(portrait!==PORTRAIT){setStage(portrait); if(S) newScene();}
+  const fill=(!portrait&&w>=900)?0.75:0.97;
+  U=Math.floor(Math.min(w/COLS,h/ROWS)*fill*DPR*100)/100;
+  OX=Math.round((w*DPR-COLS*U)/2); OY=Math.round((h*DPR-ROWS*U)/2);
+}
+function frame(){
+  const t=now();
+  if(S.exitAt&&t>S.exitAt+1.4) newScene();
+  ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=paper(); ctx.fillRect(0,0,cv.width,cv.height);
+  crosses(t);
+  const ex=S.exitAt?t-S.exitAt:-1;
+  for(const c of S.leaves){const ti=t-c.born,to=S.exitAt?ex-c.exitOff:-1; if(ti<0)continue;
+    panel(c,ti,to); PAINT[c.content.t](c,ti,to)}
+  S.splits.forEach((s,i)=>splitLine(s,t-s.born,S.exitAt?ex-0.5-(s.frame?0.3:0)-(S.splits.length-i)*0.02:-1));
+  drawPreview();
+  footer(t-S.start,S.exitAt?ex-0.9:-1);
+  requestAnimationFrame(frame);
+}
+addEventListener('resize',resize);
+// tap = automatic split; swipe = cut along the swipe, starting in the cell where it began.
+// While dragging, the planned cuts are previewed; release commits exactly that plan.
+let drag=null;
+const toU=(cx,cy)=>({x:(cx*DPR-OX)/U,y:(cy*DPR-OY)/U});
+const snap2=(v,L)=>Math.max(2,Math.min(L-2,Math.round(v/2)*2));
+function plan(dr,cx,cy){
+  const dx=cx-dr.x0, dy=cy-dr.y0;
+  if(Math.hypot(dx,dy)<=24){dr.cut=null;return}
+  const h=Math.abs(dx)>=Math.abs(dy), vert=!h, c=dr.c, L=vert?c.w:c.h;
+  if(L<4){dr.cut=null;return}
+  // second-level fractions are picked once per direction, so the preview holds steady
+  if(!dr.fr||dr.fr.vert!==vert){const F=[1/2,1/3,2/3,1/4,3/4,2/5,3/5];dr.fr={vert,a:pick(F),b:pick(F)}}
+  const p=toU(cx,cy), s0=snap2((vert?p.x-c.x:p.y-c.y),L);
+  const kidS=[s0,L-s0].map((l,i)=>l>=4?snap2(l*(i?dr.fr.b:dr.fr.a),l):null);
+  dr.cut={vert,rev:h?dx<0:dy<0,s:s0,kidS};
+}
+function previewLines(dr){
+  const c=dr.c,k=dr.cut, out=[], v=k.vert, L=v?c.w:c.h;
+  const seg=(off,o0,len,lvl)=>out.push(v?{x1:c.x+off,y1:c.y,x2:c.x+off,y2:c.y+c.h,l:lvl}:{x1:c.x,y1:c.y+off,x2:c.x+c.w,y2:c.y+off,l:lvl});
+  seg(k.s,0,L,0);
+  if(k.kidS[0]!=null) seg(k.kidS[0],0,k.s,1);
+  if(k.kidS[1]!=null) seg(k.s+k.kidS[1],k.s,L-k.s,1);
+  return out;
+}
+function drawPreview(){
+  if(!drag||!drag.cut||S.exitAt||S.full||!S.leaves.includes(drag.c))return;
+  const c=drag.c;
+  const pc=c.red==='panel'?papA(1):RED;   // stay visible over red panels
+  ctx.save(); ctx.strokeStyle=pc; ctx.lineWidth=2;
+  ctx.strokeRect(PX(c.x)+1,PY(c.y)+1,c.w*U-2,c.h*U-2);
+  for(const l of previewLines(drag)){
+    ctx.lineWidth=l.l?1:2; ctx.setLineDash(l.l?[3,4]:[8,5]); ctx.beginPath();
+    ctx.moveTo(SN(PX(l.x1)),SN(PY(l.y1))); ctx.lineTo(SN(PX(l.x2)),SN(PY(l.y2))); ctx.stroke();
+  }
+  // arrowhead on the main cut shows which way it will grow
+  const m=previewLines(drag)[0], r=drag.cut.rev, ex=r?m.x1:m.x2, ey=r?m.y1:m.y2, a=0.6*U;
+  ctx.setLineDash([]); ctx.fillStyle=pc; ctx.beginPath();
+  if(drag.cut.vert){const sy=r?1:-1; ctx.moveTo(PX(ex),PY(ey)); ctx.lineTo(PX(ex)-a/2,PY(ey)+sy*a); ctx.lineTo(PX(ex)+a/2,PY(ey)+sy*a);}
+  else{const sx=r?1:-1; ctx.moveTo(PX(ex),PY(ey)); ctx.lineTo(PX(ex)+sx*a,PY(ey)-a/2); ctx.lineTo(PX(ex)+sx*a,PY(ey)+a/2);}
+  ctx.fill(); ctx.restore();
+}
+cv.addEventListener('pointerdown',e=>{
+  const p=toU(e.clientX,e.clientY);
+  const c=S.leaves.find(c=>p.x>=c.x&&p.x<c.x+c.w&&p.y>=c.y&&p.y<c.y+c.h);
+  drag=c?{c,x0:e.clientX,y0:e.clientY,cut:null}:null;
+  if(drag) try{cv.setPointerCapture(e.pointerId)}catch(_){}
+});
+cv.addEventListener('pointermove',e=>{if(drag)plan(drag,e.clientX,e.clientY)});
+cv.addEventListener('pointerup',e=>{
+  if(!drag)return; const d=drag; drag=null;
+  plan(d,e.clientX,e.clientY);
+  if(S.leaves.includes(d.c)) split(d.c,0,true,d.cut);
+});
+cv.addEventListener('pointercancel',()=>{drag=null});
+const inv=()=>{dark=!dark;document.body.classList.toggle('light',!dark)};
+document.getElementById('inv').addEventListener('click',inv);
+addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();if(!S.exitAt)S.exitAt=now()}if(e.key==='i')inv()});
+resize();
+// canvas text doesn't trigger web-font loading, so ask for the faces up front
+const fontsReady=document.fonts?Promise.all([`400 16px 'Barlow Semi Condensed'`,`500 16px 'Barlow Semi Condensed'`,`200 16px 'Inter Tight'`,`600 16px 'Inter Tight'`].map(f=>document.fonts.load(f).catch(()=>{}))).then(()=>document.fonts.ready):Promise.resolve();
+fontsReady.then(()=>{newScene();requestAnimationFrame(frame)});
+}
+</script>
+</body>
+</html>
