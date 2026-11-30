@@ -11,7 +11,7 @@
 <style>
 html, body { margin: 0; height: 100%; background: #1a1a1a; }
 body { display: flex; align-items: center; justify-content: center; overflow: hidden; }
-#stage { position: relative; }
+#stage { position: relative; outline: 1px solid #5a5a5a; outline-offset: 0; }
 #poster { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 #poster button:focus-visible { outline: 3px solid #FF4F1F; outline-offset: -3px; }
 </style>
@@ -408,9 +408,10 @@ function render() {
   if (v.hasCover) { if (!dom.cover) dom.cover = div(v.coverStyle, dom.coverSlot); else css(dom.cover, v.coverStyle); }
   else if (dom.cover) { dom.cover.remove(); dom.cover = null; }
 }
-// Fit the 840×1260 sheet to the window.
+// Fit the 840×1260 sheet to the window with a margin: about 75% of the height on
+// desktop, and no more than 88% of the width on narrow screens.
 function fit() {
-  var k = Math.min(window.innerWidth / W, window.innerHeight / H);
+  var k = Math.min(window.innerWidth * 0.88 / W, window.innerHeight * 0.75 / H);
   var stage = document.getElementById('stage');
   stage.style.width = (W * k) + 'px'; stage.style.height = (H * k) + 'px';
   host.style.transform = 'scale(' + k + ')';
