@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Raster — grid studies</title>
+<meta name="description" content="A grid poster study after Wim Crouwel's Vormgevers (1968). Click a tile to rebuild.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600&display=swap" rel="stylesheet">
+<style>
+html, body { margin: 0; height: 100%; background: #1a1a1a; }
+body { display: flex; align-items: center; justify-content: center; overflow: hidden; }
+#stage { position: relative; }
+#poster { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+#poster button:focus-visible { outline: 3px solid #FF4F1F; outline-offset: -3px; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="poster"></div></div>
+<script>
+// Minimal stand-in for the design canvas runtime: the poster logic below is the same
+// code as on the canvas; this just turns its style objects into DOM.
+class DCLogic { constructor(props) { this.props = props || {}; this.state = {}; }
+  setState(o) { Object.assign(this.state, o); render(); } }
+
+var W = 840, H = 1260, M = 14, BIG = 100000;
+var PITCH = 32;
+var O = ['.##.', '#..#', '#..#', '#..#', '.##.'];
+function gl(x, asc, desc) {
+  var w = x[0].length, e = '.'.repeat(w);
+  return { w: w, asc: !!asc, desc: !!desc, rows: (asc || [e, e]).concat(x, desc || [e, e]) };
+}
+// Sampled from the Vormgevers poster: 4-wide bowls with 2-cell counters, bars
+// sitting between stems so corners are notched and join only diagonally.
+var G = {
+  a: gl(['.##.', '...#', '.###', '#..#', '.###']),
+  b: gl(['###.', '#..#', '#..#', '#..#', '###.'], ['#...', '#...']),
+  c: gl(['.###', '#...', '#...', '#...', '.###']),
+  d: gl(['.###', '#..#', '#..#', '#..#', '.###'], ['...#', '...#']),
+  e: gl(['.##.', '#..#', '####', '#...', '.###']),
+  f: gl(['###', '#..', '#..', '#..', '#..'], ['.##', '#..']),
+  g: gl(['.###', '#..#', '#..#', '#..#', '.###'], null, ['...#', '###.']),
+  h: gl(['###.', '#..#', '#..#', '#..#', '#..#'], ['#...', '#...']),
+  i: gl(['#', '#', '#', '#', '#'], ['#', '.']),
+  j: gl(['..#', '..#', '..#', '..#', '..#'], ['..#', '...'], ['..#', '##.']),
+  k: gl(['#..#', '#.#.', '##..', '#.#.', '#..#'], ['#...', '#...']),
+  l: gl(['#', '#', '#', '#', '#'], ['#', '#']),
+  m: gl(['###.##.', '#..#..#', '#..#..#', '#..#..#', '#..#..#']),
+  n: gl(['###.', '#..#', '#..#', '#..#', '#..#']),
+  o: gl(O),
+  p: gl(['###.', '#..#', '#..#', '#..#', '###.'], null, ['#...', '#...']),
+  q: gl(['.###', '#..#', '#..#', '#..#', '.###'], null, ['...#', '...#']),
+  r: gl(['.##', '#..', '#..', '#..', '#..']),
+  s: gl(['.###', '#...', '####', '...#', '###.']),
+  t: gl(['###', '#..', '#..', '#..', '.##'], ['...', '#..']),
+  u: gl(['#..#', '#..#', '#..#', '#..#', '.###']),
+  v: gl(['#..#', '#..#', '#..#', '#.#.', '##..']),
+  w: gl(['#..#..#', '#..#..#', '#..#..#', '#..#..#', '.##.###']),
+  x: gl(['#..#', '#..#', '.##.', '#..#', '#..#']),
+  y: gl(['#..#', '#..#', '#..#', '#..#', '.###'], null, ['...#', '###.']),
+  z: gl(['###.', '...#', '.##.', '#...', '.###'])
+};
+var PHRASES = [['raster'], ['letter'], ['vorm'], ['lijn'], ['punt'], ['beeld'], ['teken'], ['vorm', 'geven'], ['punt', 'lijn', 'vlak'], ['grid', 'form'], ['raster', 'vorm'], ['beeld', 'teken']];
+function lineW(word) { var s = 0; for (var i = 0; i < word.length; i++) s += G[word[i]].w; return s; }
+function has(word, key) { for (var i = 0; i < word.length; i++) if (G[word[i]][key]) return true; return false; }
+function rng(seed) {
+  return function () {
+    seed = (seed + 0x6D2B79F5) | 0;
+    var t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function lineTops(phrase) {
+  var tops = [0];
+  for (var i = 1; i < phrase.length; i++) tops.push(tops[i - 1] + 6 + (has(phrase[i - 1], 'desc') ? 2 : 0) + (has(phrase[i], 'asc') ? 2 : 0));
+  return tops;
+}
+function rgba(hex, al) {
+  var h = String(hex).replace('#', '');
+  if (h.length === 3) h = h.split('').map(function (ch) { return ch + ch; }).join('');
+  var n = parseInt(h.slice(0, 6), 16);
+  return 'rgba(' + ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255) + ', ' + al + ')';
+}
+// Everything is laid out in "text space" (lines run left to right, the band above or
+// below), then turned onto the sheet: as is, or a quarter turn either way for vertical text.
+// Everything is laid out in "text space" (lines run left to right, the band above or
+// below), then turned onto the sheet: as is, or a quarter turn either way for vertical text.
+function compose(seed, specimen) {
+  var R = rng(seed * 9973 + 17);
+  var orient = specimen ? 'h' : (R() < 0.45 ? 'v' : 'h'), ccw = R() < 0.5;
+  var TW = orient === 'h' ? W : H, TH = orient === 'h' ? H : W;
+  var phrase, P = PITCH, widths;
+  if (specimen) { phrase = ['abcdef', 'ghijkl', 'mnopq', 'rstuv', 'wxyz']; widths = phrase.map(lineW); P = 24; }
+  for (var tries = 0; !specimen && tries < 40; tries++) {
+    phrase = PHRASES[Math.floor(R() * PHRASES.length)];
+    widths = phrase.map(lineW);
+    var tp = lineTops(phrase), maxW = Math.max.apply(null, widths), need = tp[tp.length - 1] + 9 + 6;
+    // The grid never changes size: every layout uses the same pitch.
+    P = PITCH;
+    if (Math.floor((TW - 2 * M) / P) >= maxW && Math.floor((TH - 2 * M) / P) >= need) break;
+  }
+  var colsT = Math.floor((TW - 2 * M) / P), rowsT = Math.floor((TH - 2 * M) / P);
+  var inset = Math.max(1, Math.round(P * 0.04)), g = Math.round(P * 0.2);
+  var tops = lineTops(phrase), wordRows = tops[tops.length - 1] + 9, gap = R() < 0.5 ? 0 : 1;
+  var bandTop = R() < 0.6, right = !specimen && R() < 0.4, wordTop, band = null;
+  if (specimen) wordTop = 1;
+  else if (bandTop) {
+    var free = Math.max(0, rowsT - wordRows - 6 - gap);
+    var bandRows = rowsT - wordRows - gap - Math.floor(R() * Math.min(free + 1, 5));
+    wordTop = bandRows + gap - (has(phrase[0], 'asc') ? 0 : 2);
+    band = { c0: -BIG, c1: BIG, r0: -BIG, r1: bandRows, home: 'top' };
+  } else {
+    wordTop = Math.floor(R() * 3);
+    var bandStart = wordTop + wordRows + gap - (has(phrase[phrase.length - 1], 'desc') ? 0 : 2);
+    band = { c0: -BIG, c1: BIG, r0: bandStart, r1: BIG, home: 'bottom' };
+  }
+  // Glyph cells in text space; lines flush left or flush right.
+  var tglyphs = [];
+  phrase.forEach(function (word, li) {
+    var col = right ? colsT - widths[li] : 0, rowTop = wordTop + tops[li];
+    for (var k = 0; k < word.length; k++) {
+      var gd = G[word[k]], cells = [];
+      for (var r = 0; r < 9; r++) for (var c = 0; c < gd.w; c++) if (gd.rows[r].charAt(c) === '#') cells.push([col + c, rowTop + r]);
+      tglyphs.push({ li: li, cells: cells });
+      col += gd.w;
+    }
+  });
+  var side = null;
+  if (!specimen && R() < 0.65) {
+    var li = Math.floor(R() * phrase.length), lw = widths[li], sr = wordTop + tops[li] + 2, sg = R() < 0.5 ? 0 : 1;
+    if (lw + 3 < colsT) side = right
+      ? { c0: -BIG, c1: colsT - lw - sg, r0: sr, r1: sr + 5, home: 'left' }
+      : { c0: lw + sg, c1: BIG, r0: sr, r1: sr + 5, home: 'right' };
+  }
+  // Turn text space onto the sheet.
+  var sCols = orient === 'h' ? colsT : rowsT, sRows = orient === 'h' ? rowsT : colsT;
+  function mapPt(x, y) { return orient === 'h' ? [x, y] : ccw ? [y, colsT - 1 - x] : [rowsT - 1 - y, x]; }
+  var HOME = { top: ['left', 'right'], bottom: ['right', 'left'], left: ['bottom', 'top'], right: ['top', 'bottom'] };
+  function mapRect(rc) {
+    if (!rc) return null;
+    if (orient === 'h') return rc;
+    var home = HOME[rc.home][ccw ? 0 : 1];
+    return ccw ? { c0: rc.r0, c1: rc.r1, r0: colsT - rc.c1, r1: colsT - rc.c0, home: home }
+               : { c0: rowsT - rc.r1, c1: rowsT - rc.r0, r0: rc.c0, r1: rc.c1, home: home };
+  }
+  band = mapRect(band); side = mapRect(side);
+  // Per glyph on the sheet: one tile per cell (so tiles can switch on one at a time),
+  // with corners rounded only where a tile is the sole filled cell, and joint fillets.
+  var glyphs = tglyphs.map(function (tg) {
+    var pts = tg.cells.map(function (q) { return mapPt(q[0], q[1]); });
+    var c0 = Math.min.apply(null, pts.map(function (q) { return q[0]; })), r0 = Math.min.apply(null, pts.map(function (q) { return q[1]; }));
+    var w = Math.max.apply(null, pts.map(function (q) { return q[0]; })) - c0 + 1, h = Math.max.apply(null, pts.map(function (q) { return q[1]; })) - r0 + 1;
+    var filled = {}, list = pts.map(function (q) { var o = { c: q[0] - c0, r: q[1] - r0 }; filled[o.c + ',' + o.r] = 1; return o; });
+    var F = function (x, y) { return !!filled[x + ',' + y]; };
+    var lone = function (px, py) { return (F(px - 1, py - 1) ? 1 : 0) + (F(px, py - 1) ? 1 : 0) + (F(px - 1, py) ? 1 : 0) + (F(px, py) ? 1 : 0) === 1; };
+    var bars = list.map(function (q) { return { c: q.c, r: q.r, w: 1, h: 1, round: [lone(q.c, q.r), lone(q.c + 1, q.r), lone(q.c + 1, q.r + 1), lone(q.c, q.r + 1)] }; });
+    var webs = [];
+    for (var py = 0; py <= h; py++) for (var px = 0; px <= w; px++) {
+      var nw = F(px - 1, py - 1), ne = F(px, py - 1), sw = F(px - 1, py), se = F(px, py);
+      var fil = [!nw && ne && sw, !ne && nw && se, !sw && nw && se, !se && ne && sw];
+      if (fil[0] || fil[1] || fil[2] || fil[3]) webs.push({ px: px, py: py, fill: [nw, ne, sw, se], fil: fil });
+    }
+    return { c0: c0, r0: r0, w: w, h: h, li: tg.li, bars: bars, webs: webs, pts: pts };
+  });
+  // Flood fill from one corner of the text block; islands start from the nearest flooded cell.
+  var all = [], isF = {}, dist = {}, maxD = 0;
+  glyphs.forEach(function (gp) { gp.pts.forEach(function (q) { all.push(q); isF[q[0] + ',' + q[1]] = 1; }); });
+  var xs = all.map(function (q) { return q[0]; }), ys = all.map(function (q) { return q[1]; }), corner = Math.floor(R() * 4);
+  var cx = corner % 2 ? Math.max.apply(null, xs) : Math.min.apply(null, xs), cy = corner > 1 ? Math.max.apply(null, ys) : Math.min.apply(null, ys);
+  var seed0 = all.slice().sort(function (p1, p2) { return (Math.hypot(p1[0] - cx, p1[1] - cy) - Math.hypot(p2[0] - cx, p2[1] - cy)) || (p1[0] - p2[0]); })[0];
+  function flood(start, d0) {
+    var qu = start.map(function (q) { dist[q[0] + ',' + q[1]] = d0; return q; });
+    while (qu.length) {
+      var cur = qu.shift(), cd = dist[cur[0] + ',' + cur[1]];
+      if (cd > maxD) maxD = cd;
+      for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+        var kk = (cur[0] + dx) + ',' + (cur[1] + dy);
+        if ((dx || dy) && isF[kk] && dist[kk] === undefined) { dist[kk] = cd + 1; qu.push([cur[0] + dx, cur[1] + dy]); }
+      }
+    }
+  }
+  flood([seed0], 0);
+  for (;;) {
+    var best = null, bv = Infinity;
+    all.forEach(function (q) {
+      if (dist[q[0] + ',' + q[1]] !== undefined) return;
+      all.forEach(function (o) { var od = dist[o[0] + ',' + o[1]]; if (od === undefined) return; var v = od + Math.max(Math.abs(o[0] - q[0]), Math.abs(o[1] - q[1])); if (v < bv) { bv = v; best = q; } });
+    });
+    if (!best) break;
+    flood([best], bv);
+  }
+  return { P: P, inset: inset, g: g, sCols: sCols, sRows: sRows, orient: orient, ccw: ccw, phrase: phrase, band: band, side: side, glyphs: glyphs, dist: dist, maxD: maxD };
+}
+class Component extends DCLogic {
+  constructor(p) {
+    super(p);
+    this.state = { seed: 7, built: !!p.specimen, inverted: false, instant: false, cover: null, coverIn: false };
+    this.timers = []; this.busy = false;
+  }
+  componentDidMount() { var self = this; if (!this.state.built) this.later(250, function () { self.setState({ built: true }); }); }
+  componentWillUnmount() { this.timers.forEach(clearTimeout); }
+  later(ms, fn) { this.timers.push(setTimeout(fn, ms)); }
+  renderVals() {
+    var self = this;
+    var ink = this.props.ink ?? '#111111';
+    var paper = this.props.paper ?? '#ECECE8';
+    var specimen = !!this.props.specimen;
+    var st = this.state;
+    var fg = st.inverted ? paper : ink, bg = st.inverted ? ink : paper;
+    var cfg = compose(st.seed, specimen);
+    var P = cfg.P, inset = cfg.inset, g = cfg.g, dist = cfg.dist;
+    var built = st.built, step = 42, off = cfg.band ? 560 : 80;
+    // Tiles blink on one at a time, in series. Direction is unchanged: characters in the
+    // order the flood reaches them, and within each character outward from the corner
+    // where it starts. Out is the same series in reverse.
+    var tick = 16, order = [];
+    cfg.glyphs.forEach(function (gp, gi) {
+      var best = null, bd = Infinity;
+      gp.pts.forEach(function (q) { var d = dist[q[0] + ',' + q[1]]; if (d < bd) { bd = d; best = q; } });
+      var lx = best[0] - gp.c0 + 0.5, ly = best[1] - gp.r0 + 0.5;
+      var cx = lx < gp.w / 2 ? 0 : gp.w, cy = ly < gp.h / 2 ? 0 : gp.h;
+      gp.bars.forEach(function (c, bi) { order.push({ gi: gi, bi: bi, a: bd, b: Math.hypot(c.c + 0.5 - cx, c.r + 0.5 - cy) }); });
+    });
+    order.sort(function (p1, p2) { return (p1.a - p2.a) || (p1.gi - p2.gi) || (p1.b - p2.b); });
+    var slot = {};
+    order.forEach(function (o, i) { slot[o.gi + ':' + o.bi] = i; });
+    var floodMs = order.length * tick;
+    var drainMs = floodMs;
+    // Panels: cell rects that bleed off the sheet on their home side; they slide in and out that way.
+    function rectPx(rc) {
+      var x0 = rc.c0 <= 0 ? -P : M + rc.c0 * P + g / 2 + inset, x1 = rc.c1 >= cfg.sCols ? W + P : M + rc.c1 * P + g / 2 - inset;
+      var y0 = rc.r0 <= 0 ? -P : M + rc.r0 * P + g / 2 + inset, y1 = rc.r1 >= cfg.sRows ? H + P : M + rc.r1 * P + g / 2 - inset;
+      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, bl: rc.c0 <= 0, br: rc.c1 >= cfg.sCols, bt: rc.r0 <= 0, bb: rc.r1 >= cfg.sRows, home: rc.home };
+    }
+    function panel(rc, delayIn, delayOut) {
+      var r = rectPx(rc);
+      var offT = { top: 'translateY(' + (-(r.y + r.h)) + 'px)', bottom: 'translateY(' + (H - r.y) + 'px)', left: 'translateX(' + (-(r.x + r.w)) + 'px)', right: 'translateX(' + (W - r.x) + 'px)' }[r.home];
+      var rad = [!r.bl && !r.bt, !r.br && !r.bt, !r.br && !r.bb, !r.bl && !r.bb].map(function (on) { return on ? g + 'px' : '0'; }).join(' ');
+      return { rect: r, style: {
+        position: 'absolute', left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px', background: fg, borderRadius: rad,
+        transform: built ? 'translate(0px, 0px)' : offT,
+        transition: st.instant ? 'none' : built ? 'transform 700ms cubic-bezier(0.2, 0.8, 0.2, 1) ' + delayIn + 'ms' : 'transform 460ms cubic-bezier(0.6, 0, 0.85, 0.4) ' + delayOut + 'ms'
+      } };
+    }
+    var blocks = [], bandP = null, sideP = null;
+    if (cfg.band) { bandP = panel(cfg.band, 0, drainMs); blocks.push({ style: bandP.style }); }
+    if (cfg.side) { sideP = panel(cfg.side, Math.round(off + floodMs * 0.85), 0); blocks.push({ style: sideP.style }); }
+    var jr = Math.max(3, g);
+    var cornerPos = ['0 0', '100% 0', '0 100%', '100% 100%'];
+    function webD(gp, wb) {
+      var m = 0, around = [[wb.px - 1, wb.py - 1], [wb.px, wb.py - 1], [wb.px - 1, wb.py], [wb.px, wb.py]];
+      around.forEach(function (q, i) { if (wb.fill[i]) { var d = dist[(gp.c0 + q[0]) + ',' + (gp.r0 + q[1])]; if (d > m) m = d; } });
+      return m;
+    }
+    function blink(i) {
+      return { opacity: built ? 1 : 0, transition: st.instant ? 'none' : 'opacity 0ms linear ' + Math.round(built ? off + i * tick : floodMs - (i + 1) * tick) + 'ms' };
+    }
+    var glyphs = cfg.glyphs.map(function (gp, gi) {
+      var slotAt = {};
+      gp.bars.forEach(function (c, bi) { slotAt[c.c + ',' + c.r] = slot[gi + ':' + bi]; });
+      return {
+        style: { position: 'absolute', left: (M + gp.c0 * P + g / 2) + 'px', top: (M + gp.r0 * P + g / 2) + 'px', width: (gp.w * P) + 'px', height: (gp.h * P) + 'px', pointerEvents: 'none' },
+        bars: gp.bars.map(function (c, bi) {
+          var rr = c.round.map(function (on) { return on ? g + 'px' : '0'; }).join(' ');
+          // Inset only on the glyph's outer edges (the hairline to the next letter); inside a
+          // letter, edges meet exactly so tiles and diagonal joins line up without a step.
+          var il = c.c === 0 ? inset : 0, ir = c.c + c.w === gp.w ? inset : 0, it = c.r === 0 ? inset : 0, ib = c.r + c.h === gp.h ? inset : 0;
+          return { style: Object.assign({
+            position: 'absolute', left: (c.c * P + il) + 'px', top: (c.r * P + it) + 'px',
+            width: (c.w * P - il - ir) + 'px', height: (c.h * P - it - ib) + 'px', background: fg, borderRadius: rr
+          }, blink(slot[gi + ':' + bi])) };
+        }),
+        webs: gp.webs.map(function (wb) {
+          // A fillet switches on with the later of the tiles it joins.
+          var around = [[wb.px - 1, wb.py - 1], [wb.px, wb.py - 1], [wb.px - 1, wb.py], [wb.px, wb.py]], last = 0;
+          around.forEach(function (q, i) { if (wb.fill[i]) last = Math.max(last, slotAt[q[0] + ',' + q[1]]); });
+          return {
+            style: Object.assign({
+              position: 'absolute', left: (wb.px * P - jr) + 'px', top: (wb.py * P - jr) + 'px', width: (2 * jr) + 'px', height: (2 * jr) + 'px',
+              display: 'grid', gridTemplateColumns: jr + 'px ' + jr + 'px', gridTemplateRows: jr + 'px ' + jr + 'px'
+            }, blink(last)),
+            quads: wb.fill.map(function (on, i) {
+              var qs = { width: jr + 'px', height: jr + 'px' };
+              if (on) qs.background = fg;
+              else if (wb.fil[i]) qs.background = 'radial-gradient(circle at ' + cornerPos[i] + ', transparent ' + (jr - 0.5) + 'px, ' + fg + ' ' + (jr + 0.5) + 'px)';
+              return { style: qs };
+            })
+          };
+        })
+      };
+    });
+    // Header sits inside the band, running the same way as the text.
+    var headStyle = { display: 'none' }, head = [];
+    if (bandP) {
+      var br = bandP.rect, vx = Math.max(0, br.x), vy = Math.max(0, br.y);
+      var vert = cfg.orient === 'v';
+      headStyle = {
+        position: 'absolute', left: (vx + (vx > 0 ? P * 0.5 : M + inset)) + 'px', top: (vy + (vy > 0 ? P * 0.5 : M)) + 'px',
+        color: bg, fontFamily: "'Chakra Petch', sans-serif", fontWeight: 600, whiteSpace: 'nowrap',
+        fontSize: Math.round(P * 0.62) + 'px', lineHeight: Math.round(P * 0.8) + 'px', textTransform: 'lowercase', pointerEvents: 'none',
+        writingMode: vert ? 'vertical-rl' : 'horizontal-tb', height: vert ? (H - 2 * M) + 'px' : 'auto',
+        transform: vert && cfg.ccw ? 'rotate(180deg)' : 'none',
+        opacity: built ? 1 : 0, transition: st.instant ? 'none' : 'opacity 300ms linear ' + (built ? '450ms' : '0ms')
+      };
+      head = [
+        { text: 'raster — grid studies' },
+        { text: cfg.sCols + ' × ' + cfg.sRows + ' cells · pitch ' + P },
+        { text: cfg.phrase.join(' ') },
+        { text: 'click to rebuild' }
+      ];
+    }
+    var rootStyle = { position: 'relative', width: W + 'px', height: H + 'px', overflow: 'hidden', isolation: 'isolate', backgroundColor: bg, fontFamily: "'Chakra Petch', sans-serif", color: fg };
+    // One static grid for the sheet; difference blending reads dark on the ground, light on panels.
+    var lineV = 'linear-gradient(90deg, #ffffff 0, #ffffff 1px, transparent 1px)', lineH = 'linear-gradient(180deg, #ffffff 0, #ffffff 1px, transparent 1px)';
+    var gridStyle = {
+      position: 'absolute', inset: 0, pointerEvents: 'none', mixBlendMode: 'difference', opacity: 0.32,
+      backgroundImage: [lineV, lineV, lineH, lineH].join(', '),
+      backgroundSize: P + 'px 100%, ' + P + 'px 100%, 100% ' + P + 'px, 100% ' + P + 'px',
+      backgroundPosition: (M - g / 2) + 'px 0, ' + (M + g / 2) + 'px 0, 0 ' + (M - g / 2) + 'px, 0 ' + (M + g / 2) + 'px'
+    };
+    // Switching ground: a sheet of the new ground colour slides across under the grid lines.
+    var cv = st.cover, coverStyle = null;
+    if (cv) coverStyle = {
+      position: 'absolute', inset: 0, background: cv.color, pointerEvents: 'none',
+      transform: st.coverIn ? 'translate(0%, 0%)' : { top: 'translate(0%, -100%)', bottom: 'translate(0%, 100%)', left: 'translate(-100%, 0%)', right: 'translate(100%, 0%)' }[cv.from],
+      transition: 'transform 640ms cubic-bezier(0.65, 0, 0.25, 1)'
+    };
+    function cellIsFg(c, r) {
+      if (dist[c + ',' + r] !== undefined) return true;
+      var x = M + c * P + g / 2 + P / 2, y = M + r * P + g / 2 + P / 2;
+      function inR(pp) { if (!pp) return false; var o = pp.rect; return x >= o.x && x <= o.x + o.w && y >= o.y && y <= o.y + o.h; }
+      return inR(bandP) || inR(sideP);
+    }
+    return {
+      rootStyle: rootStyle, gridStyle: gridStyle, blocks: blocks, glyphs: glyphs, head: head, headStyle: headStyle,
+      hasCover: !!cv, coverStyle: coverStyle,
+      rebuild: function (e) {
+        if (specimen || self.busy) return;
+        self.busy = true;
+        var x = W / 2, y = H / 2;
+        if (e && e.currentTarget && e.clientX !== undefined && e.detail !== 0) {
+          var rc = e.currentTarget.getBoundingClientRect();
+          x = (e.clientX - rc.left) * W / rc.width; y = (e.clientY - rc.top) * H / rc.height;
+        }
+        var isFg = cellIsFg(Math.floor((x - M - g / 2) / P), Math.floor((y - M - g / 2) / P));
+        var swapTo = isFg ? !st.inverted : st.inverted, newBg = swapTo ? ink : paper;
+        self.setState({ built: false });
+        function rebuildNow() {
+          self.setState({ inverted: swapTo, seed: self.state.seed + 1, instant: true, cover: null, coverIn: false });
+          self.later(50, function () { self.setState({ instant: false }); });
+          self.later(110, function () { self.setState({ built: true }); self.busy = false; });
+        }
+        self.later(drainMs + 480, function () {
+          if (!isFg) return rebuildNow();
+          var dirs = ['top', 'bottom', 'left', 'right'];
+          self.setState({ cover: { color: newBg, from: dirs[Math.floor(Math.random() * 4)] }, coverIn: false });
+          self.later(40, function () { self.setState({ coverIn: true }); });
+          self.later(720, rebuildNow);
+        });
+      }
+    };
+  }
+}
+
+var comp = new Component({}), host = document.getElementById('poster'), dom = null, lastSeed = null;
+function css(el, st) {
+  for (var k in st) { if (k.charAt(0) === '-' && k.charAt(1) === '-') el.style.setProperty(k, st[k]); else el.style[k] = st[k]; }
+}
+function div(st, parent) { var d = document.createElement('div'); css(d, st); parent.appendChild(d); return d; }
+function build(v) {
+  host.innerHTML = '';
+  var root = div(v.rootStyle, host), d = { root: root, blocks: [], glyphs: [] };
+  var bl = div({ position: 'absolute', inset: 0 }, root);
+  v.blocks.forEach(function (b) { d.blocks.push(div(b.style, bl)); });
+  d.coverSlot = div({ position: 'absolute', inset: 0, pointerEvents: 'none' }, root);
+  d.grid = div(v.gridStyle, root);
+  v.glyphs.forEach(function (g) {
+    var ge = div(g.style, root), rec = { el: ge, bars: [], webs: [] };
+    g.bars.forEach(function (b) { rec.bars.push(div(b.style, ge)); });
+    g.webs.forEach(function (w) { var we = div(w.style, ge); w.quads.forEach(function (q) { div(q.style, we); }); rec.webs.push(we); });
+    d.glyphs.push(rec);
+  });
+  d.head = div(v.headStyle, root);
+  v.head.forEach(function (h) { var t = div({}, d.head); t.textContent = h.text; });
+  var btn = document.createElement('button');
+  btn.type = 'button'; btn.setAttribute('aria-label', 'Rebuild the composition');
+  css(btn, { position: 'absolute', inset: 0, width: '100%', height: '100%', padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' });
+  btn.addEventListener('click', function (e) { currentRebuild(e); });
+  root.appendChild(btn);
+  return d;
+}
+var currentRebuild = function () {};
+function render() {
+  var v = comp.renderVals();
+  currentRebuild = v.rebuild;
+  if (!dom || comp.state.seed !== lastSeed) { dom = build(v); lastSeed = comp.state.seed; }
+  else {
+    css(dom.root, v.rootStyle); css(dom.grid, v.gridStyle); css(dom.head, v.headStyle);
+    v.blocks.forEach(function (b, i) { css(dom.blocks[i], b.style); });
+    v.glyphs.forEach(function (g, i) {
+      var rec = dom.glyphs[i]; css(rec.el, g.style);
+      g.bars.forEach(function (b, j) { css(rec.bars[j], b.style); });
+      g.webs.forEach(function (w, j) { css(rec.webs[j], w.style); });
+    });
+  }
+  if (v.hasCover) { if (!dom.cover) dom.cover = div(v.coverStyle, dom.coverSlot); else css(dom.cover, v.coverStyle); }
+  else if (dom.cover) { dom.cover.remove(); dom.cover = null; }
+}
+// Fit the 840×1260 sheet to the window.
+function fit() {
+  var k = Math.min(window.innerWidth / W, window.innerHeight / H);
+  var stage = document.getElementById('stage');
+  stage.style.width = (W * k) + 'px'; stage.style.height = (H * k) + 'px';
+  host.style.transform = 'scale(' + k + ')';
+}
+window.addEventListener('resize', fit);
+fit(); render(); comp.componentDidMount();
+</script>
+</body>
+</html>
