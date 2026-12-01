@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FluidPaint AR</title>
+<meta name="theme-color" content="#0055AA">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&display=swap">
+<style>
+:root{--b:#0055AA;--w:#fff;--k:#000022;--o:#FF8800}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--b);color:var(--w);font-family:'VT323',monospace;font-size:20px}
+button{font-family:inherit}
+.screenbar{height:28px;background:var(--w);color:var(--b);display:flex;align-items:center;gap:16px;padding:0 10px;white-space:nowrap;overflow:hidden}
+.screenbar .sp{flex:1}
+.page{max-width:720px;margin:0 auto;padding:16px 12px 28px;display:flex;flex-direction:column;gap:16px}
+.win{border:2px solid var(--w);background:var(--b)}
+.ttl{height:28px;display:flex;align-items:center;gap:8px;padding:0 4px;border-bottom:2px solid var(--w);background:repeating-linear-gradient(var(--w) 0 2px,var(--b) 2px 4px)}
+.ttl .name{background:var(--b);padding:0 8px;font-size:21px;line-height:20px}
+.gclose{width:28px;height:20px;background:var(--b);border:2px solid var(--w);display:grid;place-items:center}
+.gclose span{width:6px;height:6px;background:var(--w)}
+.inner{padding:12px;display:flex;flex-direction:column;gap:12px}
+#preview{display:block;width:100%;height:auto;touch-action:none;cursor:crosshair}
+.gad{font-size:22px;min-height:44px;padding:0 10px;min-width:0;color:var(--w);background:var(--b);border:2px solid;border-color:var(--w) var(--k) var(--k) var(--w);border-radius:0;cursor:pointer}
+.gad:active{border-color:var(--k) var(--w) var(--w) var(--k)}
+.gad[aria-pressed="true"]{background:var(--o);color:var(--k);border-color:var(--k) var(--w) var(--w) var(--k)}
+.gad:disabled{opacity:.55;cursor:not-allowed}
+.gad:focus-visible{outline:2px dashed var(--o);outline-offset:2px}
+.big{font-size:28px;min-height:56px}
+.status{background:var(--k);border:2px solid;border-color:var(--k) var(--w) var(--w) var(--k);padding:6px 10px;color:var(--o);min-height:34px}
+p{margin:0;line-height:22px}
+ul{margin:0;padding-left:20px;line-height:22px}
+/* AR overlay */
+#ui{position:fixed;inset:0;display:none;pointer-events:none;font-family:'VT323',monospace}
+body.inxr #ui{display:block}
+#ui .top{position:absolute;top:0;left:0;right:0;pointer-events:auto;padding-top:env(safe-area-inset-top);background:var(--w);color:var(--b);display:flex;align-items:center;gap:12px;height:calc(30px + env(safe-area-inset-top));padding-left:10px;padding-right:6px;font-size:20px}
+#ui .top .sp{flex:1}
+#hint{position:absolute;left:12px;right:12px;top:calc(44px + env(safe-area-inset-top));text-align:center;pointer-events:none}
+#hint span{display:inline-block;background:rgba(0,0,34,.8);color:var(--w);padding:4px 10px;font-size:22px;border:2px solid var(--w)}
+#dock{position:absolute;left:0;right:0;bottom:0;pointer-events:auto;background:var(--b);border-top:2px solid var(--w);padding:8px 8px calc(8px + env(safe-area-inset-bottom));display:grid;gap:6px}
+#dock .row{display:grid;gap:6px;grid-template-columns:repeat(var(--n),minmax(0,1fr))}
+body.hideui #dock,body.hideui #ui .top,body.hideui #hint{display:none}
+#showui{position:absolute;right:8px;top:calc(8px + env(safe-area-inset-top));pointer-events:auto;display:none;min-height:44px;min-width:44px;opacity:.35}
+body.hideui #showui{display:block}
+</style>
+</head>
+<body>
+
+<header class="screenbar"><span>FluidPaint AR</span><span class="sp"></span><span id="fps">0 fps</span></header>
+
+<main class="page">
+  <section class="win" aria-label="Simulation window preview">
+    <div class="ttl"><span class="gclose" aria-hidden="true"><span></span></span><span class="name">Preview</span></div>
+    <div class="inner">
+      <div id="previewHost"></div>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
+        <button type="button" class="gad" data-view="pixel" aria-pressed="true">Pixel</button>
+        <button type="button" class="gad" data-view="ascii" aria-pressed="false">ASCII</button>
+      </div>
+      <button type="button" class="gad big" id="startAR" disabled>Checking for AR…</button>
+      <div class="status" id="status" role="status">Looking for WebXR…</div>
+    </div>
+  </section>
+  <section class="win" aria-label="How to use">
+    <div class="ttl"><span class="gclose" aria-hidden="true"><span></span></span><span class="name">How to</span></div>
+    <div class="inner">
+      <ul>
+        <li>Start AR and sweep the phone slowly over a table or wall until the ring appears.</li>
+        <li>Tap to place. On a table the window stands up facing you; on a wall it hangs flat.</li>
+        <li>Drag on the window to paint. Pixel / ASCII switch the view; Move places it again.</li>
+        <li>For a clean recording, tap Hide, then start your phone's screen recorder.</li>
+      </ul>
+      <p>You can paint on the preview above too. The desktop version is at <a href="/spec/amigafluid.html" style="color:#FF8800">FluidPaint</a>.</p>
+    </div>
+  </section>
+</main>
+
+<div id="ui">
+  <div class="top"><span>FluidPaint AR</span><span class="sp"></span><span id="xrfps">0 fps</span></div>
+  <div id="hint"><span id="hintText">Sweep slowly over a surface</span></div>
+  <button type="button" class="gad" id="showui" aria-label="Show controls">UI</button>
+  <nav id="dock" aria-label="AR controls">
+    <div class="row" style="--n:5">
+      <button type="button" class="gad" data-view="pixel" aria-pressed="true">Pixel</button>
+      <button type="button" class="gad" data-view="ascii" aria-pressed="false">ASCII</button>
+      <button type="button" class="gad" data-mode="dye" aria-pressed="true">Dye</button>
+      <button type="button" class="gad" data-mode="push" aria-pressed="false">Push</button>
+      <button type="button" class="gad" data-mode="swirl" aria-pressed="false">Swirl</button>
+    </div>
+    <div class="row" style="--n:5">
+      <button type="button" class="gad" id="move">Move</button>
+      <button type="button" class="gad" id="splat">Splat!</button>
+      <button type="button" class="gad" id="pal">Lava</button>
+      <button type="button" class="gad" id="hide">Hide</button>
+      <button type="button" class="gad" id="exit">Exit</button>
+    </div>
+  </nav>
+</div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+
+const $ = (q) => document.querySelector(q);
+const $$ = (q) => Array.from(document.querySelectorAll(q));
+
+// ---------------------------------------------------------------- state
+const S = { mode: 'dye', pal: 'lava', view: 'pixel', brush: 5.0, force: 1.0, ink: 0.5, fade: 0.4, vort: 14.0, cyc: 8.0 };
+const PALS = {
+  lava:  { label: 'Lava',  st: [[0, 0, 0], [68, 0, 34], [187, 17, 0], [255, 119, 0], [255, 221, 85], [255, 255, 255]] },
+  abyss: { label: 'Abyss', st: [[0, 0, 17], [0, 34, 102], [0, 102, 187], [0, 187, 221], [153, 255, 238], [255, 255, 255]] },
+  acid:  { label: 'Acid',  st: [[0, 0, 0], [51, 0, 85], [153, 0, 170], [255, 0, 119], [255, 204, 0], [204, 255, 85]] },
+  bench: { label: 'Bench', st: [[0, 0, 34], [0, 85, 170], [85, 153, 221], [255, 255, 255], [255, 170, 51], [255, 136, 0]] }
+};
+const PAL_ORDER = ['lava', 'abyss', 'acid', 'bench'];
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+const RAMP = ' .:-=+*o#%@';
+
+const palCache = {}, palStr = {};
+function getPal(k) {
+  if (!palCache[k]) {
+    const st = PALS[k].st, out = [];
+    for (let i = 0; i < 32; i++) {
+      const t = i / 31.0 * (st.length - 1), a = Math.floor(t), b = Math.min(a + 1, st.length - 1), f = t - a;
+      out.push([0, 1, 2].map((c) => Math.round((st[a][c] + (st[b][c] - st[a][c]) * f) / 17.0) * 17));
+    }
+    palCache[k] = out;
+    palStr[k] = out.map((c) => 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')');
+  }
+  return palCache[k];
+}
+
+// ---------------------------------------------------------------- solver (128×80, cell units)
+const GW = 128, GH = 80, R = GW + 2, NCELL = R * (GH + 2);
+const u = new Float32Array(NCELL), v = new Float32Array(NCELL), u0 = new Float32Array(NCELL), v0 = new Float32Array(NCELL);
+const d = new Float32Array(NCELL), d0 = new Float32Array(NCELL), p = new Float32Array(NCELL), dv = new Float32Array(NCELL), cw = new Float32Array(NCELL);
+
+function setBnd(b, x) {
+  for (let i = 1; i <= GW; i++) {
+    x[i] = b === 2 ? -x[i + R] : x[i + R];
+    x[i + R * (GH + 1)] = b === 2 ? -x[i + R * GH] : x[i + R * GH];
+  }
+  for (let j = 1; j <= GH; j++) {
+    x[R * j] = b === 1 ? -x[1 + R * j] : x[1 + R * j];
+    x[GW + 1 + R * j] = b === 1 ? -x[GW + R * j] : x[GW + R * j];
+  }
+}
+function linSolve(b, x, x0, a, c, iters) {
+  const ic = 1.0 / c;
+  for (let k = 0; k < iters; k++) {
+    for (let j = 1; j <= GH; j++) {
+      let ij = 1 + R * j;
+      for (let i = 1; i <= GW; i++, ij++) x[ij] = (x0[ij] + a * (x[ij - 1] + x[ij + 1] + x[ij - R] + x[ij + R])) * ic;
+    }
+    setBnd(b, x);
+  }
+}
+function advect(b, dd, dd0, uu, vv, dt) {
+  for (let j = 1; j <= GH; j++) {
+    let ij = 1 + R * j;
+    for (let i = 1; i <= GW; i++, ij++) {
+      let x = i - dt * uu[ij], y = j - dt * vv[ij];
+      if (x < 0.5) x = 0.5; if (x > GW + 0.5) x = GW + 0.5;
+      if (y < 0.5) y = 0.5; if (y > GH + 0.5) y = GH + 0.5;
+      const i0 = x | 0, j0 = y | 0, s1 = x - i0, t1 = y - j0, s0 = 1.0 - s1, t0 = 1.0 - t1, k = i0 + R * j0;
+      dd[ij] = s0 * (t0 * dd0[k] + t1 * dd0[k + R]) + s1 * (t0 * dd0[k + 1] + t1 * dd0[k + 1 + R]);
+    }
+  }
+  setBnd(b, dd);
+}
+function project() {
+  for (let j = 1; j <= GH; j++) {
+    let ij = 1 + R * j;
+    for (let i = 1; i <= GW; i++, ij++) { dv[ij] = -0.5 * (u[ij + 1] - u[ij - 1] + v[ij + R] - v[ij - R]); p[ij] = 0.0; }
+  }
+  setBnd(0, dv); setBnd(0, p);
+  linSolve(0, p, dv, 1.0, 4.0, 14);
+  for (let j = 1; j <= GH; j++) {
+    let ij = 1 + R * j;
+    for (let i = 1; i <= GW; i++, ij++) { u[ij] -= 0.5 * (p[ij + 1] - p[ij - 1]); v[ij] -= 0.5 * (p[ij + R] - p[ij - R]); }
+  }
+  setBnd(1, u); setBnd(2, v);
+}
+function vorticity(eps, dt) {
+  for (let j = 1; j <= GH; j++) for (let i = 1; i <= GW; i++) {
+    const ij = i + R * j;
+    cw[ij] = 0.5 * ((v[ij + 1] - v[ij - 1]) - (u[ij + R] - u[ij - R]));
+  }
+  for (let j = 2; j < GH; j++) for (let i = 2; i < GW; i++) {
+    const ij = i + R * j;
+    let nx = 0.5 * (Math.abs(cw[ij + 1]) - Math.abs(cw[ij - 1]));
+    let ny = 0.5 * (Math.abs(cw[ij + R]) - Math.abs(cw[ij - R]));
+    const l = Math.sqrt(nx * nx + ny * ny) + 1e-5; nx /= l; ny /= l;
+    const w = cw[ij];
+    u[ij] += dt * eps * ny * w; v[ij] -= dt * eps * nx * w;
+  }
+}
+function step(dt) {
+  vorticity(S.vort, dt);
+  project();
+  u0.set(u); v0.set(v);
+  advect(1, u, u0, u0, v0, dt); advect(2, v, v0, u0, v0, dt);
+  project();
+  d0.set(d); advect(0, d, d0, u, v, dt);
+  const k = Math.max(0.0, 1.0 - S.fade * dt);
+  for (let i = 0; i < NCELL; i++) d[i] *= k;
+}
+function splat(x, y, fx, fy, r, dye) {
+  const i0 = Math.max(1, Math.floor(x - 2.0 * r)), i1 = Math.min(GW, Math.ceil(x + 2.0 * r));
+  const j0 = Math.max(1, Math.floor(y - 2.0 * r)), j1 = Math.min(GH, Math.ceil(y + 2.0 * r)), rr = r * r;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const ex = i - x, ey = j - y, f = Math.exp(-(ex * ex + ey * ey) / rr), ij = i + R * j;
+    if (S.mode === 'swirl' && dye === null) { u[ij] += -ey * f * 6.0 * S.force; v[ij] += ex * f * 6.0 * S.force; continue; }
+    u[ij] += fx * f; v[ij] += fy * f;
+    if (dye) d[ij] = Math.min(2.0, d[ij] + dye * f);
+  }
+}
+function brushAt(x, y, dx, dy) {
+  const k = 60.0 * S.force;
+  if (S.mode === 'dye') splat(x, y, dx * k, dy * k, S.brush, S.ink * 0.5);
+  else if (S.mode === 'push') splat(x, y, dx * k * 1.5, dy * k * 1.5, S.brush * 1.3, 0.0);
+  else splat(x, y, 0.0, 0.0, S.brush, null);
+}
+function randomSplats(n) {
+  for (let k = 0; k < n; k++) {
+    const a = Math.random() * Math.PI * 2.0, m = 100.0 + Math.random() * 140.0;
+    const keep = S.mode; S.mode = 'dye';
+    splat(GW * (0.1 + Math.random() * 0.8), GH * (0.1 + Math.random() * 0.8), Math.cos(a) * m, Math.sin(a) * m, 3.5 + Math.random() * 2.5, 1.1);
+    S.mode = keep;
+  }
+}
+
+// ---------------------------------------------------------------- the panel: a Workbench window drawn into one canvas
+const PW = 1024, PH = 712, SX = 16, SY = 60, SW = 992, SH = 620;
+const PC = document.createElement('canvas'); PC.width = PW; PC.height = PH; PC.id = 'preview';
+PC.setAttribute('role', 'img'); PC.setAttribute('aria-label', 'Fluid simulation window. Drag to paint.');
+const pctx = PC.getContext('2d');
+const LO = document.createElement('canvas'); LO.width = GW * 2; LO.height = GH * 2;
+const lctx = LO.getContext('2d'), img = lctx.createImageData(GW * 2, GH * 2);
+const cop = new Uint8ClampedArray(GH * 2 * 3);
+$('#previewHost').append(PC);
+
+function drawChrome() {
+  pctx.fillStyle = '#0055AA'; pctx.fillRect(0, 0, PW, PH);
+  pctx.fillStyle = '#fff';
+  pctx.fillRect(0, 0, PW, 6); pctx.fillRect(0, PH - 6, PW, 6); pctx.fillRect(0, 0, 6, PH); pctx.fillRect(PW - 6, 0, 6, PH);
+  for (let y = 9; y < 46; y += 6) pctx.fillRect(6, y, PW - 12, 3);
+  pctx.fillRect(6, 46, PW - 12, 4);
+  // close gadget and depth gadget
+  pctx.fillStyle = '#0055AA'; pctx.fillRect(14, 12, 40, 28); pctx.fillRect(PW - 58, 12, 44, 28);
+  pctx.strokeStyle = '#fff'; pctx.lineWidth = 3; pctx.strokeRect(16.5, 14.5, 35, 23);
+  pctx.fillStyle = '#fff'; pctx.fillRect(30, 22, 8, 8);
+  pctx.strokeRect(PW - 54.5, 15.5, 20, 13); pctx.fillRect(PW - 42, 21, 24, 15);
+  // sunken sim well
+  pctx.fillStyle = '#000022'; pctx.fillRect(SX - 3, SY - 3, SW + 3, SH + 3);
+  pctx.fillStyle = '#fff'; pctx.fillRect(SX, SY + SH, SW + 3, 3); pctx.fillRect(SX + SW, SY, 3, SH + 3);
+}
+function drawTitle() {
+  const t = 'Simulation · ' + (S.view === 'pixel' ? 'Pixel' : 'ASCII');
+  pctx.font = "32px 'VT323', monospace"; pctx.textBaseline = 'middle'; pctx.textAlign = 'left';
+  const w = pctx.measureText(t).width;
+  pctx.fillStyle = '#0055AA'; pctx.fillRect(64, 8, w + 24, 36);
+  pctx.fillStyle = '#fff'; pctx.fillText(t, 76, 27);
+}
+function drawStatus(fps) {
+  pctx.fillStyle = '#0055AA'; pctx.fillRect(6, SY + SH + 4, PW - 12, PH - SY - SH - 10);
+  pctx.font = "26px 'VT323', monospace"; pctx.textBaseline = 'middle'; pctx.fillStyle = '#fff'; pctx.textAlign = 'left';
+  pctx.fillText(S.mode.toUpperCase() + '   ' + PALS[S.pal].label.toUpperCase() + '   ' + S.view.toUpperCase() + '   ' + GW + '×' + GH, SX + 4, SY + SH + 17);
+  pctx.textAlign = 'right'; pctx.fillText(fps + ' FPS', SX + SW, SY + SH + 17);
+}
+function renderPixel(t) {
+  const RW = GW * 2, RH = GH * 2, pal = getPal(S.pal), data = img.data;
+  const off = Math.floor(t * S.cyc), bars = [pal[12], pal[20], pal[28]];
+  for (let y = 0; y < RH; y++) {
+    let r = 0.0, g = 0.0, b = y < RH * 0.5 ? 17.0 : 34.0;
+    for (let k = 0; k < 3; k++) {
+      const c = RH * 0.5 + Math.sin(t * 1.3 + k * 2.1) * RH * 0.42, dist = Math.abs(y - c);
+      if (dist < 8.0) {
+        const q = Math.round((1.0 - dist / 8.0) * 8.0) / 8.0 * 0.75, bc = bars[k];
+        r = r * (1.0 - q) + bc[0] * q; g = g * (1.0 - q) + bc[1] * q; b = b * (1.0 - q) + bc[2] * q;
+      }
+    }
+    cop[y * 3] = Math.round(r / 17.0) * 17; cop[y * 3 + 1] = Math.round(g / 17.0) * 17; cop[y * 3 + 2] = Math.round(b / 17.0) * 17;
+  }
+  let o = 0;
+  for (let py = 0; py < RH; py++) {
+    const gy = py * 0.5 + 0.75, j0 = gy | 0, ty = gy - j0, cr = cop[py * 3], cg = cop[py * 3 + 1], cb = cop[py * 3 + 2];
+    for (let px = 0; px < RW; px++) {
+      const gx = px * 0.5 + 0.75, i0 = gx | 0, tx = gx - i0, ij = i0 + R * j0;
+      const val = (d[ij] * (1.0 - tx) + d[ij + 1] * tx) * (1.0 - ty) + (d[ij + R] * (1.0 - tx) + d[ij + R + 1] * tx) * ty;
+      let idx = Math.floor(Math.min(val, 1.0) * 31.0 + BAYER[((py & 3) << 2) + (px & 3)] / 16.0);
+      if (idx > 31) idx = 31;
+      if (idx <= 0) { data[o] = cr; data[o + 1] = cg; data[o + 2] = cb; }
+      else { idx = 1 + ((idx - 1 + off) % 31); const c = pal[idx]; data[o] = c[0]; data[o + 1] = c[1]; data[o + 2] = c[2]; }
+      data[o + 3] = 255; o += 4;
+    }
+  }
+  lctx.putImageData(img, 0, 0);
+  pctx.imageSmoothingEnabled = false;
+  pctx.drawImage(LO, SX, SY, SW, SH);
+}
+function renderAscii(t) {
+  const pal = getPal(S.pal), ps = palStr[S.pal], NR = RAMP.length - 1;
+  const cols = GW >> 1, rows = GH >> 2, cwid = SW / cols, chgt = SH / rows, off = Math.floor(t * S.cyc);
+  pctx.fillStyle = ps[0]; pctx.fillRect(SX, SY, SW, SH);
+  const bars = [pal[12], pal[20], pal[28]];
+  for (let r = 0; r < rows; r++) {
+    let best = 0.0, bi = -1;
+    for (let k = 0; k < 3; k++) {
+      const c = rows * 0.5 + Math.sin(t * 1.3 + k * 2.1) * rows * 0.42, q = 1.0 - Math.abs(r + 0.5 - c) / 3.0;
+      if (q > best) { best = q; bi = k; }
+    }
+    if (bi < 0) continue;
+    const bc = bars[bi], q = Math.round(best * 4.0) / 4.0 * 0.45;
+    pctx.fillStyle = 'rgba(' + bc[0] + ',' + bc[1] + ',' + bc[2] + ',' + q + ')';
+    pctx.fillRect(SX, SY + r * chgt, SW, chgt + 1.0);
+  }
+  pctx.font = Math.floor(chgt * 1.05) + "px 'VT323', monospace";
+  pctx.textBaseline = 'middle'; pctx.textAlign = 'center';
+  let last = '';
+  for (let r = 0; r < rows; r++) {
+    const y = SY + (r + 0.5) * chgt, j0 = r * 4 + 1;
+    for (let c = 0; c < cols; c++) {
+      const i0 = c * 2 + 1;
+      let sum = 0.0;
+      for (let jj = 0; jj < 4; jj++) { const k = i0 + R * (j0 + jj); sum += d[k] + d[k + 1]; }
+      const val = Math.min(sum * 0.125, 1.0), g = Math.floor(val * NR + 0.5);
+      if (g <= 0) continue;
+      let idx = Math.max(1, Math.min(31, Math.floor(val * 31.0 + 0.5)));
+      idx = 1 + ((idx - 1 + off) % 31);
+      const col = ps[idx];
+      if (col !== last) { pctx.fillStyle = col; last = col; }
+      pctx.fillText(RAMP[g], SX + (c + 0.5) * cwid, y);
+    }
+  }
+}
+
+// panel-canvas pixel → grid cell (null when outside the sim well)
+function canvasToGrid(cx, cy) {
+  if (cx < SX || cx > SX + SW || cy < SY || cy > SY + SH) return null;
+  return [(cx - SX) / SW * GW + 1.0, (cy - SY) / SH * GH + 1.0];
+}
+
+// ---------------------------------------------------------------- shared frame update
+let t = 0.0, frames = 0, lastFps = performance.now(), fps = 0;
+function simFrame() {
+  const dt = 1.0 / 60.0;
+  t += dt;
+  for (let k = 0; k < 2; k++) {
+    const a = t * 0.9 + k * Math.PI, keep = S.mode; S.mode = 'dye';
+    splat(GW * 0.5 + 1.0 + Math.cos(a) * GW * 0.25, GH * 0.5 + 1.0 + Math.sin(a) * GH * 0.25, -Math.sin(a) * 90.0, Math.cos(a) * 60.0, 3.0, 0.25);
+    S.mode = keep;
+  }
+  step(dt);
+  drawChrome(); drawTitle();
+  if (S.view === 'pixel') renderPixel(t); else renderAscii(t);
+  drawStatus(fps);
+  frames++;
+  const now = performance.now();
+  if (now - lastFps > 500.0) {
+    fps = Math.round(frames * 1000.0 / (now - lastFps)); frames = 0; lastFps = now;
+    $('#fps').textContent = fps + ' fps'; $('#xrfps').textContent = fps + ' fps';
+  }
+}
+
+// ---------------------------------------------------------------- 2D preview (no AR)
+let previewRaf = 0;
+const pv = { down: false, x: 0.0, y: 0.0 };
+function pvGrid(e) { const r = PC.getBoundingClientRect(); return canvasToGrid((e.clientX - r.left) / r.width * PW, (e.clientY - r.top) / r.height * PH); }
+PC.addEventListener('pointerdown', (e) => { const g = pvGrid(e); if (!g) return; try { PC.setPointerCapture(e.pointerId); } catch (err) {} pv.down = true; pv.x = g[0]; pv.y = g[1]; });
+PC.addEventListener('pointermove', (e) => { if (!pv.down) return; const g = pvGrid(e); if (!g) return; brushAt(g[0], g[1], g[0] - pv.x, g[1] - pv.y); pv.x = g[0]; pv.y = g[1]; });
+['pointerup', 'pointercancel'].forEach((ev) => PC.addEventListener(ev, () => { pv.down = false; }));
+function previewLoop() { previewRaf = requestAnimationFrame(previewLoop); if (pv.down) brushAt(pv.x, pv.y, 0.0, 0.0); simFrame(); }
+
+// ---------------------------------------------------------------- three.js scene for AR
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(2.0, window.devicePixelRatio || 1.0));
+renderer.xr.enabled = true;
+renderer.domElement.style.display = 'none';
+document.body.append(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70.0, 1.0, 0.01, 20.0);
+
+const tex = new THREE.CanvasTexture(PC);
+tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter;
+const PANEL_W = 0.42, PANEL_H = PANEL_W * PH / PW, TILT = -0.14;
+const root = new THREE.Group(); root.visible = false; scene.add(root);
+const stand = new THREE.Group(); root.add(stand);
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(PANEL_W, PANEL_H), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+stand.add(panel);
+const back = new THREE.Mesh(new THREE.BoxGeometry(PANEL_W + 0.008, PANEL_H + 0.008, 0.012), new THREE.MeshBasicMaterial({ color: 0x000022 }));
+back.position.z = -0.0065; stand.add(back);
+// soft contact shadow for the standing case
+const shC = document.createElement('canvas'); shC.width = 128; shC.height = 128;
+{ const g = shC.getContext('2d'), gr = g.createRadialGradient(64.0, 64.0, 4.0, 64.0, 64.0, 64.0);
+  gr.addColorStop(0.0, 'rgba(0,0,0,0.55)'); gr.addColorStop(1.0, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); }
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(PANEL_W * 1.3, 0.12), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(shC), transparent: true, depthWrite: false }));
+shadow.rotation.x = -Math.PI * 0.5; shadow.position.y = 0.001; root.add(shadow);
+
+const reticle = new THREE.Mesh(new THREE.RingGeometry(0.045, 0.06, 40).rotateX(-Math.PI * 0.5), new THREE.MeshBasicMaterial({ color: 0xFF8800 }));
+reticle.matrixAutoUpdate = false; reticle.visible = false; scene.add(reticle);
+
+let session = null, refSpace = null, hitSource = null, placing = true, placeRequested = false, lastHit = null;
+const active = new Map(); // inputSource -> last grid point
+const rc = new THREE.Raycaster(), mtx = new THREE.Matrix4(), org = new THREE.Vector3(), dir = new THREE.Vector3();
+
+function hint(s) { $('#hintText').textContent = s; $('#hint').style.display = s ? '' : 'none'; }
+
+function placeAt(pose) {
+  mtx.fromArray(pose.transform.matrix);
+  const pos = new THREE.Vector3().setFromMatrixPosition(mtx);
+  const normal = new THREE.Vector3(0.0, 1.0, 0.0).applyMatrix4(new THREE.Matrix4().extractRotation(mtx)).normalize();
+  const cam = new THREE.Vector3(); renderer.xr.getCamera().getWorldPosition(cam);
+  root.position.copy(pos); root.quaternion.identity(); stand.rotation.set(0.0, 0.0, 0.0); stand.position.set(0.0, 0.0, 0.0);
+  if (Math.abs(normal.y) > 0.75) {
+    // table or floor: stand the window up, facing the viewer, tilted back a touch
+    const to = cam.clone().sub(pos); to.y = 0.0; to.normalize();
+    root.rotation.set(0.0, Math.atan2(to.x, to.z), 0.0);
+    stand.position.set(0.0, PANEL_H * 0.5 * Math.cos(TILT) + 0.004, 0.0); stand.rotation.x = TILT;
+    shadow.visible = true;
+  } else {
+    // wall: hang flat, kept level
+    const z = normal.clone(), x = new THREE.Vector3(0.0, 1.0, 0.0).cross(z).normalize(), y = z.clone().cross(x);
+    root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+    root.position.addScaledVector(normal, 0.01);
+    shadow.visible = false;
+  }
+  root.visible = true; placing = false; reticle.visible = false;
+  hint('Drag on the window to paint');
+  setTimeout(() => { if (!placing) hint(''); }, 2500);
+}
+
+function rayFor(source, frame) {
+  const pose = frame.getPose(source.targetRaySpace, refSpace);
+  if (!pose) return null;
+  mtx.fromArray(pose.transform.matrix);
+  org.setFromMatrixPosition(mtx);
+  dir.set(0.0, 0.0, -1.0).applyMatrix4(new THREE.Matrix4().extractRotation(mtx)).normalize();
+  rc.set(org, dir);
+  const hit = rc.intersectObject(panel, false)[0];
+  if (!hit || !hit.uv) return null;
+  return canvasToGrid(hit.uv.x * PW, (1.0 - hit.uv.y) * PH);
+}
+
+function xrFrame(time, frame) {
+  if (frame) {
+    if (placing && hitSource) {
+      const hits = frame.getHitTestResults(hitSource);
+      if (hits.length) {
+        lastHit = hits[0].getPose(refSpace);
+        reticle.visible = true; reticle.matrix.fromArray(lastHit.transform.matrix);
+        hint('Tap to place the window');
+      } else { reticle.visible = false; lastHit = null; hint('Sweep slowly over a surface'); }
+      if (placeRequested && lastHit) placeAt(lastHit);
+    }
+    placeRequested = false;
+    if (!placing) {
+      active.forEach((prev, src) => {
+        const g = rayFor(src, frame);
+        if (!g) { active.set(src, null); return; }
+        if (prev) brushAt(g[0], g[1], g[0] - prev[0], g[1] - prev[1]); else brushAt(g[0], g[1], 0.0, 0.0);
+        active.set(src, g);
+      });
+    }
+  }
+  simFrame();
+  tex.needsUpdate = true;
+  renderer.render(scene, camera);
+}
+
+async function startAR() {
+  try {
+    session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay'], domOverlay: { root: $('#ui') }
+    });
+  } catch (err) { $('#status').textContent = 'Could not start AR: ' + err.message; return; }
+  cancelAnimationFrame(previewRaf);
+  document.body.classList.add('inxr');
+  renderer.xr.setReferenceSpaceType('local');
+  await renderer.xr.setSession(session);
+  refSpace = renderer.xr.getReferenceSpace();
+  const viewer = await session.requestReferenceSpace('viewer');
+  hitSource = await session.requestHitTestSource({ space: viewer });
+  placing = true; root.visible = false; hint('Sweep slowly over a surface');
+  session.addEventListener('selectstart', (e) => { if (placing) placeRequested = true; else active.set(e.inputSource, null); });
+  session.addEventListener('selectend', (e) => { active.delete(e.inputSource); });
+  session.addEventListener('end', () => {
+    renderer.setAnimationLoop(null);
+    if (hitSource) hitSource.cancel();
+    hitSource = null; session = null; active.clear();
+    document.body.classList.remove('inxr', 'hideui');
+    previewLoop();
+  });
+  renderer.setAnimationLoop(xrFrame);
+}
+
+// taps on the dock must not paint or place
+$$('#dock, #ui .top, #showui').forEach((el) => el.addEventListener('beforexrselect', (e) => e.preventDefault()));
+
+// ---------------------------------------------------------------- controls
+function press(attr, val) { $$('[' + attr + ']').forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute(attr) === val))); }
+$$('[data-view]').forEach((b) => b.addEventListener('click', () => { S.view = b.dataset.view; press('data-view', S.view); }));
+$$('[data-mode]').forEach((b) => b.addEventListener('click', () => { S.mode = b.dataset.mode; press('data-mode', S.mode); }));
+$('#pal').addEventListener('click', () => { S.pal = PAL_ORDER[(PAL_ORDER.indexOf(S.pal) + 1) % PAL_ORDER.length]; $('#pal').textContent = PALS[S.pal].label; });
+$('#splat').addEventListener('click', () => randomSplats(4));
+$('#move').addEventListener('click', () => { placing = true; root.visible = false; active.clear(); hint('Sweep slowly over a surface'); });
+$('#hide').addEventListener('click', () => document.body.classList.add('hideui'));
+$('#showui').addEventListener('click', () => document.body.classList.remove('hideui'));
+$('#exit').addEventListener('click', () => { if (session) session.end(); });
+$('#startAR').addEventListener('click', startAR);
+
+// ---------------------------------------------------------------- boot
+(async () => {
+  try { await document.fonts.load("32px 'VT323'"); } catch (err) {}
+  randomSplats(5);
+  previewLoop();
+  const btn = $('#startAR'), st = $('#status');
+  if (!window.isSecureContext) { btn.textContent = 'AR needs HTTPS'; st.textContent = 'Open this page over https:// (GitHub Pages is fine).'; return; }
+  if (!navigator.xr) { btn.textContent = 'No WebXR here'; st.textContent = 'This browser has no WebXR. Use Chrome on an Android phone.'; return; }
+  let ok = false;
+  try { ok = await navigator.xr.isSessionSupported('immersive-ar'); } catch (err) {}
+  if (ok) { btn.disabled = false; btn.textContent = 'Start AR'; st.textContent = 'AR is available on this device.'; }
+  else { btn.textContent = 'AR not supported'; st.textContent = 'WebXR is present but AR sessions are not. The preview still works.'; }
+})();
+</script>
+</body>
+</html>
