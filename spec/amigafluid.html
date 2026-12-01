@@ -12,13 +12,15 @@
 <style>
 :root{--b:#0055AA;--w:#fff;--k:#000022;--o:#FF8800}
 *{box-sizing:border-box}
-html,body{margin:0;min-height:100%;background:var(--b);color:var(--w);font-family:'VT323',monospace;font-size:20px}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--b);color:var(--w);font-family:'VT323',monospace;font-size:20px}
 button,input{font-family:inherit}
 .screenbar{height:28px;background:var(--w);color:var(--b);display:flex;align-items:center;gap:20px;padding:0 10px;font-size:20px;white-space:nowrap;overflow:hidden}
 .screenbar .sp{flex:1}
-.desk{display:flex;gap:18px;padding:18px;align-items:flex-start;justify-content:center}
+.stage{position:relative;height:calc(100vh - 28px);overflow:hidden}
+.desk{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(var(--fit,1));transform-origin:50% 50%;display:flex;gap:18px;align-items:flex-start;width:max-content}
+.simcol{display:flex;flex-direction:column;gap:18px;width:884px}
 .win{border:2px solid var(--w);background:var(--b);display:flex;flex-direction:column}
-.simwin{flex:1 1 auto;min-width:0;max-width:calc((100vh - 150px) * 1.6 + 32px)}
+.simwin{width:100%}
 .toolwin{flex:0 0 400px}
 .ttl{height:28px;flex:none;display:flex;align-items:center;gap:8px;padding:0 4px;border-bottom:2px solid var(--w);background:repeating-linear-gradient(var(--w) 0 2px,var(--b) 2px 4px)}
 .ttl .name{background:var(--b);padding:0 8px;font-size:21px;line-height:20px}
@@ -62,7 +64,10 @@ button,input{font-family:inherit}
   .screenbar{position:fixed;top:0;left:0;right:0;z-index:3;padding-top:env(safe-area-inset-top);height:calc(28px + env(safe-area-inset-top))}
   .deskonly{display:none!important}
   .mobonly{display:inline}
-  .desk{display:block;padding:0}
+  .stage{position:static;height:auto}
+  .desk{position:static;transform:none;display:block;width:auto}
+  .simcol{display:block;width:auto}
+  .palwin{display:none}
   .simwin{position:fixed;inset:0;border:0;max-width:none}
   .simwin .ttl,.simwin .status{display:none}
   .simwin .inner{padding:0;height:100%}
@@ -70,6 +75,8 @@ button,input{font-family:inherit}
   .guru{top:calc(28px + env(safe-area-inset-top));height:84px;font-size:20px;line-height:22px;border-width:5px}
   .toolwin{position:fixed;left:8px;right:8px;bottom:calc(76px + env(safe-area-inset-bottom));max-height:calc(100% - 130px);z-index:4;display:none}
   body.sheet .toolwin{display:flex}
+  .mobpal{display:block!important}
+  .mobpal>div+div{margin-top:14px}
   .toolwin .inner{overflow-y:auto}
   .dock{display:grid;position:fixed;left:0;right:0;bottom:0;z-index:5;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:var(--b);border-top:2px solid var(--w)}
 }
@@ -86,7 +93,8 @@ button,input{font-family:inherit}
   <svg width="30" height="18" viewBox="0 0 30 18" aria-hidden="true"><rect x="1" y="1" width="14" height="10" fill="none" stroke="#0055AA" stroke-width="2"/><rect x="12" y="6" width="16" height="11" fill="#0055AA"/></svg>
 </header>
 
-<main class="desk">
+<div class="stage"><main class="desk" id="desk">
+  <div class="simcol">
   <section class="win simwin" aria-label="Simulation window">
     <div class="ttl">
       <span class="gclose" aria-hidden="true"><span></span></span>
@@ -106,6 +114,36 @@ button,input{font-family:inherit}
       </div>
     </div>
   </section>
+
+  <section class="win palwin" aria-label="Palette and display window">
+    <div class="ttl">
+      <span class="gclose" aria-hidden="true"><span></span></span>
+      <span class="name">Palette &amp; Display</span>
+    </div>
+    <div class="inner" id="palInner" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px">
+      <div>
+        <span class="lbl">PALETTE</span>
+        <div class="swatches" id="swatches"></div>
+        <div class="row" style="--n:4">
+          <button type="button" class="gad" data-pal="lava" aria-pressed="true">Lava</button>
+          <button type="button" class="gad" data-pal="abyss" aria-pressed="false">Abyss</button>
+          <button type="button" class="gad" data-pal="acid" aria-pressed="false">Acid</button>
+          <button type="button" class="gad" data-pal="bench" aria-pressed="false">Bench</button>
+        </div>
+      </div>
+      <div>
+        <span class="lbl">DISPLAY</span>
+        <div class="toggles">
+          <label><input class="cb" type="checkbox" data-key="cycle" checked>Colour cycle</label>
+          <label><input class="cb" type="checkbox" data-key="copper" checked>Copper bars</label>
+          <label><input class="cb" type="checkbox" data-key="dither" checked>Dither</label>
+          <label><input class="cb" type="checkbox" data-key="tint" checked>Tint text</label>
+          <label><input class="cb" type="checkbox" data-key="demo" checked>Demo jets</label>
+        </div>
+      </div>
+    </div>
+  </section>
+  </div>
 
   <section class="win toolwin" id="tools" aria-label="Tools window">
     <div class="ttl">
@@ -137,30 +175,11 @@ button,input{font-family:inherit}
         <span class="lbl">FLOW</span>
         <div id="sliders"></div>
       </div>
-      <div>
-        <span class="lbl">PALETTE</span>
-        <div class="swatches" id="swatches"></div>
-        <div class="row" style="--n:4">
-          <button type="button" class="gad" data-pal="lava" aria-pressed="true">Lava</button>
-          <button type="button" class="gad" data-pal="abyss" aria-pressed="false">Abyss</button>
-          <button type="button" class="gad" data-pal="acid" aria-pressed="false">Acid</button>
-          <button type="button" class="gad" data-pal="bench" aria-pressed="false">Bench</button>
-        </div>
-      </div>
-      <div>
-        <span class="lbl">DISPLAY</span>
-        <div class="toggles">
-          <label><input class="cb" type="checkbox" data-key="cycle" checked>Colour cycle</label>
-          <label><input class="cb" type="checkbox" data-key="copper" checked>Copper bars</label>
-          <label><input class="cb" type="checkbox" data-key="dither" checked>Dither</label>
-          <label><input class="cb" type="checkbox" data-key="tint" checked>Tint text</label>
-          <label><input class="cb" type="checkbox" data-key="demo" checked>Demo</label>
-        </div>
-      </div>
+      <div class="mobpal" id="mobpal" style="display:none"></div>
       <p class="hint deskonly">Drag on the picture to paint. Dither applies to Pixel view, Tint text to ASCII.</p>
     </div>
   </section>
-</main>
+</main></div>
 
 <nav class="dock" aria-label="Brush dock">
   <button type="button" class="gad" data-mode="dye" aria-pressed="true">Dye</button>
@@ -552,6 +571,25 @@ button,input{font-family:inherit}
       $('#sfps').textContent = fps + ' FPS'; $('#fpsTop').textContent = fps + ' fps';
     }
   }
+
+  // ---- desktop fit: scale the whole desk to ~75% of the window -------------
+  const desk = $('#desk'), stage = $('.stage');
+  const palBlock = Array.from($('#palInner').children), mobpal = $('#mobpal'), palInner = $('#palInner');
+  function fit() {
+    if (mq.matches) {
+      if (palBlock[0].parentNode !== mobpal) palBlock.forEach((el) => mobpal.append(el));
+      desk.style.removeProperty('--fit');
+      return;
+    }
+    if (palBlock[0].parentNode !== palInner) palBlock.forEach((el) => palInner.append(el));
+    const w = desk.offsetWidth, h = desk.offsetHeight;
+    if (!w || !h) return;
+    const f = Math.max(0.3, Math.min(2.0, 0.75 * window.innerWidth / w, 0.75 * stage.clientHeight / h));
+    desk.style.setProperty('--fit', f.toFixed(3));
+  }
+  window.addEventListener('resize', fit);
+  mq.addEventListener('change', fit);
+  fit();
 
   new ResizeObserver(resize).observe(well);
   mq.addEventListener('change', resize);
