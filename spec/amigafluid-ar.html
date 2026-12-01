@@ -41,6 +41,7 @@ body.inxr #ui{display:block}
 #hint span{display:inline-block;background:rgba(0,0,34,.8);color:var(--w);padding:4px 10px;font-size:22px;border:2px solid var(--w)}
 #dock{position:absolute;left:0;right:0;bottom:0;pointer-events:auto;background:var(--b);border-top:2px solid var(--w);padding:8px 8px calc(8px + env(safe-area-inset-bottom));display:grid;gap:6px}
 #dock .row{display:grid;gap:6px;grid-template-columns:repeat(var(--n),minmax(0,1fr))}
+#dock .gad{font-size:21px;padding:0 4px}
 body.hideui #dock,body.hideui #ui .top,body.hideui #hint{display:none}
 #showui{position:absolute;right:8px;top:calc(8px + env(safe-area-inset-top));pointer-events:auto;display:none;min-height:44px;min-width:44px;opacity:.35}
 body.hideui #showui{display:block}
@@ -55,9 +56,10 @@ body.hideui #showui{display:block}
     <div class="ttl"><span class="gclose" aria-hidden="true"><span></span></span><span class="name">Preview</span></div>
     <div class="inner">
       <div id="previewHost"></div>
-      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
         <button type="button" class="gad" data-view="pixel" aria-pressed="true">Pixel</button>
         <button type="button" class="gad" data-view="ascii" aria-pressed="false">ASCII</button>
+        <button type="button" class="gad" data-res aria-pressed="false" aria-label="Resolution 128×80, tap to switch">Lo</button>
       </div>
       <button type="button" class="gad big" id="startAR" disabled>Checking for AR…</button>
       <div class="status" id="status" role="status">Looking for WebXR…</div>
@@ -69,7 +71,7 @@ body.hideui #showui{display:block}
       <ul>
         <li>Start AR and sweep the phone slowly over a table or wall until the ring appears.</li>
         <li>Tap to place. On a table the window stands up facing you; on a wall it hangs flat.</li>
-        <li>Drag on the window to paint. Pixel / ASCII switch the view; Move places it again.</li>
+        <li>Drag on the window to paint. Pixel / ASCII switch the view; Lo / Hi switch the grid between 128×80 and 160×100; Move places it again.</li>
         <li>For a clean recording, tap Hide, then start your phone's screen recorder.</li>
       </ul>
       <p>You can paint on the preview above too. The desktop version is at <a href="/spec/amigafluid.html" style="color:#FF8800">FluidPaint</a>.</p>
@@ -89,9 +91,10 @@ body.hideui #showui{display:block}
       <button type="button" class="gad" data-mode="push" aria-pressed="false">Push</button>
       <button type="button" class="gad" data-mode="swirl" aria-pressed="false">Swirl</button>
     </div>
-    <div class="row" style="--n:5">
+    <div class="row" style="--n:6">
       <button type="button" class="gad" id="move">Move</button>
-      <button type="button" class="gad" id="splat">Splat!</button>
+      <button type="button" class="gad" id="splat">Splat</button>
+      <button type="button" class="gad" data-res aria-pressed="false" aria-label="Resolution 128×80, tap to switch">Lo</button>
       <button type="button" class="gad" id="pal">Lava</button>
       <button type="button" class="gad" id="hide">Hide</button>
       <button type="button" class="gad" id="exit">Exit</button>
@@ -133,9 +136,15 @@ function getPal(k) {
 }
 
 // ---------------------------------------------------------------- solver (128×80, cell units)
-const GW = 128, GH = 80, R = GW + 2, NCELL = R * (GH + 2);
-const u = new Float32Array(NCELL), v = new Float32Array(NCELL), u0 = new Float32Array(NCELL), v0 = new Float32Array(NCELL);
-const d = new Float32Array(NCELL), d0 = new Float32Array(NCELL), p = new Float32Array(NCELL), dv = new Float32Array(NCELL), cw = new Float32Array(NCELL);
+// grid size is switchable live: Lo 128×80, Hi 160×100 (same 16:10 shape)
+const RES = { lo: [128, 80], hi: [160, 100] };
+let GW = 0, GH = 0, R = 0, NCELL = 0, u, v, u0, v0, d, d0, p, dv, cw;
+function allocSim(gw, gh) {
+  GW = gw; GH = gh; R = gw + 2; NCELL = R * (gh + 2);
+  u = new Float32Array(NCELL); v = new Float32Array(NCELL); u0 = new Float32Array(NCELL); v0 = new Float32Array(NCELL);
+  d = new Float32Array(NCELL); d0 = new Float32Array(NCELL); p = new Float32Array(NCELL); dv = new Float32Array(NCELL); cw = new Float32Array(NCELL);
+}
+allocSim(RES.lo[0], RES.lo[1]);
 
 function setBnd(b, x) {
   for (let i = 1; i <= GW; i++) {
@@ -238,8 +247,9 @@ const PC = document.createElement('canvas'); PC.width = PW; PC.height = PH; PC.i
 PC.setAttribute('role', 'img'); PC.setAttribute('aria-label', 'Fluid simulation window. Drag to paint.');
 const pctx = PC.getContext('2d');
 const LO = document.createElement('canvas'); LO.width = GW * 2; LO.height = GH * 2;
-const lctx = LO.getContext('2d'), img = lctx.createImageData(GW * 2, GH * 2);
-const cop = new Uint8ClampedArray(GH * 2 * 3);
+const lctx = LO.getContext('2d');
+let img = lctx.createImageData(GW * 2, GH * 2);
+let cop = new Uint8ClampedArray(GH * 2 * 3);
 $('#previewHost').append(PC);
 
 function drawChrome() {
@@ -306,8 +316,8 @@ function renderPixel(t) {
 }
 
 // ASCII for AR: per-cell glyph index + colours, drawn by a shader from a glyph sheet
-const COLS = GW >> 1, ROWS = GH >> 2;
-const fgData = new Uint8Array(COLS * ROWS * 4), bgData = new Uint8Array(COLS * ROWS * 4);
+let COLS = GW >> 1, ROWS = GH >> 2;
+let fgData = new Uint8Array(COLS * ROWS * 4), bgData = new Uint8Array(COLS * ROWS * 4);
 function fillAscii(t) {
   const pal = getPal(S.pal), NR = RAMP.length - 1, off = Math.floor(t * S.cyc), bars = [pal[12], pal[20], pal[28]];
   for (let r = 0; r < ROWS; r++) {
@@ -438,8 +448,8 @@ function dataTex(arr, w, h) {
   tx.colorSpace = THREE.SRGBColorSpace; tx.magFilter = THREE.NearestFilter; tx.minFilter = THREE.NearestFilter;
   tx.generateMipmaps = false; tx.needsUpdate = true; return tx;
 }
-const pixTex = dataTex(new Uint8Array(img.data.buffer), GW * 2, GH * 2);
-const fgTex = dataTex(fgData, COLS, ROWS), bgTex = dataTex(bgData, COLS, ROWS);
+let pixTex = dataTex(new Uint8Array(img.data.buffer), GW * 2, GH * 2);
+let fgTex = dataTex(fgData, COLS, ROWS), bgTex = dataTex(bgData, COLS, ROWS);
 const ATLAS = document.createElement('canvas'); ATLAS.width = 64 * RAMP.length; ATLAS.height = 128;
 const atlasTex = new THREE.CanvasTexture(ATLAS); atlasTex.generateMipmaps = false; atlasTex.minFilter = THREE.LinearFilter;
 function buildAtlas() {
@@ -472,6 +482,27 @@ const simMesh = new THREE.Mesh(simGeo, pixMat);
 simMesh.position.set((SX + SW * 0.5) / PW * PANEL_W - PANEL_W * 0.5, PANEL_H * 0.5 - (SY + SH * 0.5) / PH * PANEL_H, 0.0008);
 stand.add(simMesh);
 function refreshChrome() { drawChrome(); drawTitle(); drawStatus(null); tex.needsUpdate = true; }
+
+// switch grid size: reallocate the solver, the CPU buffers and the GPU textures, then restart the fluid
+function setRes(key) {
+  const [gw, gh] = RES[key];
+  if (gw === GW && gh === GH) return;
+  allocSim(gw, gh);
+  LO.width = gw * 2; LO.height = gh * 2;
+  img = lctx.createImageData(gw * 2, gh * 2);
+  cop = new Uint8ClampedArray(gh * 2 * 3);
+  COLS = gw >> 1; ROWS = gh >> 2;
+  fgData = new Uint8Array(COLS * ROWS * 4); bgData = new Uint8Array(COLS * ROWS * 4);
+  [pixTex, fgTex, bgTex].forEach((tx) => tx.dispose());
+  pixTex = dataTex(new Uint8Array(img.data.buffer), gw * 2, gh * 2);
+  fgTex = dataTex(fgData, COLS, ROWS); bgTex = dataTex(bgData, COLS, ROWS);
+  pixMat.map = pixTex; pixMat.needsUpdate = true;
+  asciiMat.uniforms.fg.value = fgTex; asciiMat.uniforms.bg.value = bgTex; asciiMat.uniforms.grid.value.set(COLS, ROWS);
+  active.forEach((val, key2) => active.set(key2, null));
+  randomSplats(5);
+  $$('[data-res]').forEach((b) => { b.textContent = key === 'hi' ? 'Hi' : 'Lo'; b.setAttribute('aria-pressed', String(key === 'hi')); b.setAttribute('aria-label', 'Resolution ' + gw + '×' + gh + ', tap to switch'); });
+  if (session) refreshChrome();
+}
 
 const back = new THREE.Mesh(new THREE.BoxGeometry(PANEL_W + 0.008, PANEL_H + 0.008, 0.012), new THREE.MeshBasicMaterial({ color: 0x000022 }));
 back.position.z = -0.0065; stand.add(back);
@@ -618,6 +649,7 @@ $$('[data-view]').forEach((b) => b.addEventListener('click', () => { S.view = b.
 $$('[data-mode]').forEach((b) => b.addEventListener('click', () => { S.mode = b.dataset.mode; press('data-mode', S.mode); }));
 $('#pal').addEventListener('click', () => { S.pal = PAL_ORDER[(PAL_ORDER.indexOf(S.pal) + 1) % PAL_ORDER.length]; $('#pal').textContent = PALS[S.pal].label; if (session) refreshChrome(); });
 $('#splat').addEventListener('click', () => randomSplats(4));
+$$('[data-res]').forEach((b) => b.addEventListener('click', () => setRes(GW === RES.lo[0] ? 'hi' : 'lo')));
 $('#move').addEventListener('click', () => { placing = true; root.visible = false; active.clear(); hint('Sweep slowly over a surface'); });
 $('#hide').addEventListener('click', () => document.body.classList.add('hideui'));
 $('#showui').addEventListener('click', () => document.body.classList.remove('hideui'));
