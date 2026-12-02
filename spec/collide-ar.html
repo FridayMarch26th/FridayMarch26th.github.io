@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Collision AR</title>
+<style>
+:root{--bg:#111;--fg:#eee;--dim:#888;--acc:#f28e2c}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px 16px calc(24px + env(safe-area-inset-bottom))}
+h1{font-size:20px;font-weight:600;margin:4px 0 2px}
+p{margin:4px 0 12px;color:var(--dim)}
+#preview{display:block;width:100%;aspect-ratio:1/1;background:#fff;border-radius:6px;touch-action:none}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid #444;background:#222;color:var(--fg);cursor:pointer}
+button[aria-pressed="true"]{background:var(--fg);color:#111;border-color:var(--fg)}
+button:disabled{opacity:.5}
+#startAR{width:100%;margin:12px 0 4px;background:var(--acc);border-color:var(--acc);color:#111;font-weight:600}
+#status{font-size:14px}
+body.inxr main{display:none}
+#ui{position:fixed;inset:0;display:none;pointer-events:none}
+body.inxr #ui{display:block}
+#ui .top{position:absolute;top:0;left:0;right:0;padding:calc(6px + env(safe-area-inset-top)) 10px 6px;display:flex;justify-content:space-between;align-items:center;background:rgba(0,0,0,.45);font-size:13px;pointer-events:auto}
+#hint{position:absolute;left:12px;right:12px;top:calc(48px + env(safe-area-inset-top));text-align:center;font-size:16px;text-shadow:0 1px 3px #000}
+#cross{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 3px #000;display:none}
+body.aim #cross{display:block}
+#dock{position:absolute;left:0;right:0;bottom:0;padding:8px 8px calc(8px + env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(4,1fr);gap:6px;background:rgba(0,0,0,.45);pointer-events:auto}
+#dock button{padding:0 4px;background:rgba(30,30,30,.85)}
+#dock button[aria-pressed="true"]{background:var(--fg)}
+#showui{position:absolute;right:8px;top:calc(8px + env(safe-area-inset-top));min-width:44px;opacity:.35;display:none;pointer-events:auto}
+body.hideui #ui .top,body.hideui #dock,body.hideui #hint{display:none}
+body.hideui #showui{display:block}
+</style>
+</head>
+<body>
+<main>
+  <h1>Collision AR</h1>
+  <p>Mike Bostock's d3 collision detection, laid flat on your desk. Drag to push the circles around.</p>
+  <canvas id="preview" width="640" height="640"></canvas>
+  <button id="startAR" disabled>Checking AR…</button>
+  <div id="status"></div>
+</main>
+
+<div id="ui">
+  <div class="top"><span id="xrfps">–</span><span id="modeLabel">Touch</span></div>
+  <div id="hint"></div>
+  <div id="cross"></div>
+  <button id="showui" aria-label="Show controls">UI</button>
+  <div id="dock">
+    <button id="mode" aria-label="Interaction mode">Touch</button>
+    <button id="size" aria-label="Size on the desk">Size M</button>
+    <button id="scatter">Scatter</button>
+    <button id="color">Colour</button>
+    <button id="move">Move</button>
+    <button id="hide">Hide</button>
+    <button id="spin" aria-label="Rotate the layout 90 degrees">Rotate</button>
+    <button id="exit">Exit</button>
+  </div>
+</div>
+
+<script type="importmap">{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "d3-force":"https://cdn.jsdelivr.net/npm/d3-force@3/+esm"
+}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { forceSimulation, forceX, forceY, forceCollide, forceManyBody } from 'd3-force';
+
+const $ = (s) => document.querySelector(s);
+
+// ---------------------------------------------------------------- simulation (as in the notebook)
+// Sim space is W units across, centred on 0. In AR one unit = S metres.
+const W = 800.0, N = 200, K = W / 200.0;
+const TABLEAU = ['#4e79a7', '#f28e2c', '#e15759', '#76b7b2', '#59a14f', '#edc949', '#af7aa1', '#ff9da7', '#9c755f', '#bab0ab'];
+const PALETTES = [
+  { label: 'Tableau', cols: [TABLEAU[3], TABLEAU[0], TABLEAU[1], TABLEAU[2]] }, // group 1..4, in the notebook's first-use order
+  { label: 'Mono', cols: ['#f2f2f2', '#c8c8c8', '#8a8a8a', '#3a3a3a'] },
+  { label: 'Ink', cols: ['#1d3557', '#457b9d', '#a8dadc', '#e63946'] },
+  { label: 'Pastel', cols: ['#ffd6a5', '#caffbf', '#9bf6ff', '#ffadad'] },
+];
+let pal = 0;
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const nodes = Array.from({ length: N }, (_, i) => ({ r: i ? rand(K, K * 4.0) : 0.0, group: i ? (i % 4) + 1 : 0 }));
+const pointer = nodes[0];
+pointer.fx = 1e5; pointer.fy = 1e5;
+let pushing = false;
+
+const charge = forceManyBody();
+function setPushing(on) {
+  if (on === pushing) return;
+  pushing = on;
+  charge.strength((d, i) => (i || !pushing) ? 0.0 : -W * 2.0 / 3.0);
+}
+charge.strength(0.0);
+
+const sim = forceSimulation(nodes)
+  .alphaTarget(0.3)
+  .velocityDecay(0.1)
+  .force('x', forceX().strength(0.01))
+  .force('y', forceY().strength(0.01))
+  .force('collide', forceCollide().radius((d) => d.r + 1.0).iterations(3))
+  .force('charge', charge)
+  .stop();
+
+function scatter() {
+  for (let i = 1; i < N; i++) { const a = Math.random() * Math.PI * 2.0, d = Math.sqrt(Math.random()) * W * 0.45; nodes[i].x = Math.cos(a) * d; nodes[i].y = Math.sin(a) * d; nodes[i].vx = 0.0; nodes[i].vy = 0.0; }
+  sim.alpha(1.0);
+}
+
+// advance at a steady 60 ticks/s regardless of frame rate (capped so a stall doesn't explode)
+let acc = 0.0;
+function advance(dt) {
+  acc = Math.min(acc + dt * 60.0, 3.0);
+  while (acc >= 1.0) { sim.tick(); acc -= 1.0; }
+}
+
+// ---------------------------------------------------------------- 2D preview (the original notebook view)
+const PC = $('#preview'), pctx = PC.getContext('2d');
+let previewRaf = 0, lastPT = 0.0;
+function drawPreview() {
+  const w = PC.width, s = w / W;
+  pctx.fillStyle = '#fff'; pctx.fillRect(0, 0, w, w);
+  pctx.save(); pctx.translate(w * 0.5, w * 0.5); pctx.scale(s, s);
+  const cols = PALETTES[pal].cols;
+  for (let i = 1; i < N; i++) {
+    const d = nodes[i];
+    pctx.beginPath(); pctx.moveTo(d.x + d.r, d.y); pctx.arc(d.x, d.y, d.r, 0.0, Math.PI * 2.0);
+    pctx.fillStyle = cols[d.group - 1]; pctx.fill();
+  }
+  pctx.restore();
+}
+function previewLoop(t = 0.0) {
+  const dt = lastPT ? Math.min((t - lastPT) / 1000.0, 0.1) : 1.0 / 60.0; lastPT = t;
+  advance(dt); drawPreview();
+  previewRaf = requestAnimationFrame(previewLoop);
+}
+function pvPoint(e) {
+  const b = PC.getBoundingClientRect();
+  pointer.fx = ((e.clientX - b.left) / b.width - 0.5) * W;
+  pointer.fy = ((e.clientY - b.top) / b.height - 0.5) * W;
+}
+PC.addEventListener('pointerdown', (e) => { try { PC.setPointerCapture(e.pointerId); } catch (err) {} pvPoint(e); setPushing(true); });
+PC.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || pushing) { pvPoint(e); setPushing(true); } });
+['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => PC.addEventListener(ev, (e) => { if (ev !== 'pointerup' || e.pointerType !== 'mouse') setPushing(false); }));
+
+// ---------------------------------------------------------------- three.js scene for AR
+const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
+renderer.setPixelRatio(1.0);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setFramebufferScaleFactor(0.75);
+renderer.domElement.style.display = 'none';
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60.0, window.innerWidth / window.innerHeight, 0.01, 20.0);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x555555, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(0.3, 1.0, 0.5); scene.add(sun);
+
+// root sits on the desk; local +Y is the desk normal, sim x -> local x, sim y -> local z
+const root = new THREE.Group(); root.visible = false; scene.add(root);
+const layout = new THREE.Group(); root.add(layout); // spun by the Rotate button
+
+const SIZES = [{ label: 'S', s: 0.0007 }, { label: 'M', s: 0.001 }, { label: 'L', s: 0.0015 }];
+let sizeIx = 1;
+const THICK = 3.0; // disc thickness in sim units (3 mm at size M)
+
+const discGeo = new THREE.CylinderGeometry(1.0, 1.0, 1.0, 28, 1).translate(0.0, 0.5, 0.0);
+const discMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+const discs = new THREE.InstancedMesh(discGeo, discMat, N - 1);
+discs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+discs.frustumCulled = false;
+layout.add(discs);
+
+// soft contact shadow under each disc
+const shC = document.createElement('canvas'); shC.width = 64; shC.height = 64;
+{ const g = shC.getContext('2d'), gr = g.createRadialGradient(32.0, 32.0, 14.0, 32.0, 32.0, 32.0);
+  gr.addColorStop(0.0, 'rgba(0,0,0,0.5)'); gr.addColorStop(1.0, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); }
+const shGeo = new THREE.PlaneGeometry(2.0, 2.0).rotateX(-Math.PI * 0.5);
+const shadows = new THREE.InstancedMesh(shGeo, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(shC), transparent: true, depthWrite: false }), N - 1);
+shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+shadows.frustumCulled = false; shadows.renderOrder = -1;
+layout.add(shadows);
+
+// ring showing where the push lands
+const pushRing = new THREE.Mesh(new THREE.RingGeometry(0.85, 1.0, 40).rotateX(-Math.PI * 0.5), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false }));
+pushRing.visible = false; layout.add(pushRing);
+
+const reticle = new THREE.Mesh(new THREE.RingGeometry(0.045, 0.06, 40).rotateX(-Math.PI * 0.5), new THREE.MeshBasicMaterial({ color: 0xf28e2c }));
+reticle.matrixAutoUpdate = false; reticle.visible = false; scene.add(reticle);
+
+function applyColours() {
+  const c = new THREE.Color(), cols = PALETTES[pal].cols;
+  for (let i = 1; i < N; i++) discs.setColorAt(i - 1, c.set(cols[nodes[i].group - 1]));
+  discs.instanceColor.needsUpdate = true;
+}
+applyColours();
+
+const m4 = new THREE.Matrix4(), q0 = new THREE.Quaternion(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3();
+function updateInstances() {
+  const s = SIZES[sizeIx].s;
+  for (let i = 1; i < N; i++) {
+    const d = nodes[i];
+    p3.set(d.x * s, 0.0, d.y * s);
+    m4.compose(p3, q0, s3.set(d.r * s, THICK * s, d.r * s)); discs.setMatrixAt(i - 1, m4);
+    p3.y = 0.0004;
+    m4.compose(p3, q0, s3.set(d.r * s * 1.35, 1.0, d.r * s * 1.35)); shadows.setMatrixAt(i - 1, m4);
+  }
+  discs.instanceMatrix.needsUpdate = true; shadows.instanceMatrix.needsUpdate = true;
+  if (pushing) {
+    pushRing.visible = true;
+    pushRing.position.set(pointer.fx * s, 0.001, pointer.fy * s);
+    pushRing.scale.setScalar(K * 3.0 * s);
+  } else pushRing.visible = false;
+}
+
+// ---------------------------------------------------------------- AR session
+let session = null, refSpace = null, hitSource = null, placing = true, placeRequested = false, lastHit = null;
+const MODES = ['Touch', 'Aim', 'Hover'];
+let mode = 0;
+const touches = new Set();
+const mtx = new THREE.Matrix4(), org = new THREE.Vector3(), dir = new THREE.Vector3(), inv = new THREE.Matrix4();
+
+function hint(s) { $('#hint').textContent = s; }
+
+function placeAt(pose) {
+  mtx.fromArray(pose.transform.matrix);
+  const pos = new THREE.Vector3().setFromMatrixPosition(mtx);
+  const up = new THREE.Vector3(0.0, 1.0, 0.0).applyMatrix4(new THREE.Matrix4().extractRotation(mtx)).normalize();
+  const cam = new THREE.Vector3(); renderer.xr.getCamera().getWorldPosition(cam);
+  // local +Z points at the viewer (projected onto the surface), so the layout reads like the screen version
+  const z = cam.clone().sub(pos); z.addScaledVector(up, -z.dot(up));
+  if (z.lengthSq() < 1e-6) z.set(1.0, 0.0, 0.0).cross(up);
+  z.normalize();
+  const x = up.clone().cross(z).normalize();
+  root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, up, z));
+  root.position.copy(pos);
+  root.visible = true; placing = false; reticle.visible = false;
+  root.updateMatrixWorld(true);
+  hint(mode === 0 ? 'Drag on the screen to push the circles' : mode === 1 ? 'Point the crosshair at the circles' : 'Hold the phone over the circles');
+  setTimeout(() => { if (!placing) hint(''); }, 3000);
+}
+
+// world ray -> sim coordinates on the desk plane (null if it misses)
+function raySim(o, d) {
+  inv.copy(layout.matrixWorld).invert();
+  const lo = o.clone().applyMatrix4(inv), ld = d.clone().transformDirection(inv);
+  if (Math.abs(ld.y) < 1e-4) return null;
+  const t = -lo.y / ld.y;
+  if (t <= 0.0) return null;
+  const s = SIZES[sizeIx].s;
+  return [(lo.x + ld.x * t) / s, (lo.z + ld.z * t) / s];
+}
+function poseRay(pose) {
+  mtx.fromArray(pose.transform.matrix);
+  org.setFromMatrixPosition(mtx);
+  dir.set(0.0, 0.0, -1.0).applyMatrix4(new THREE.Matrix4().extractRotation(mtx)).normalize();
+  return raySim(org, dir);
+}
+const MAX_REACH = W * 0.9; // ignore aims that land far off the layout
+function setPointer(p) {
+  if (!p || Math.hypot(p[0], p[1]) > MAX_REACH) { setPushing(false); return; }
+  pointer.fx = p[0]; pointer.fy = p[1]; setPushing(true);
+}
+
+function xrFrame(time, frame) {
+  if (frame) {
+    if (placing && hitSource) {
+      const hits = frame.getHitTestResults(hitSource);
+      if (hits.length) {
+        lastHit = hits[0].getPose(refSpace);
+        reticle.visible = true; reticle.matrix.fromArray(lastHit.transform.matrix);
+        hint('Tap to place on your desk');
+      } else { reticle.visible = false; lastHit = null; hint('Sweep slowly over the desk'); }
+      if (placeRequested && lastHit) placeAt(lastHit);
+    }
+    placeRequested = false;
+    if (!placing) {
+      let p = null;
+      for (const src of touches) { const pose = frame.getPose(src.targetRaySpace, refSpace); if (pose) { p = poseRay(pose); if (p) break; } }
+      if (!p && mode > 0) {
+        const vp = frame.getViewerPose(refSpace);
+        if (vp) {
+          if (mode === 1) p = poseRay(vp);
+          else {
+            // Hover: straight down from the phone onto the desk
+            mtx.fromArray(vp.transform.matrix); org.setFromMatrixPosition(mtx);
+            dir.set(0.0, -1.0, 0.0).transformDirection(root.matrixWorld);
+            p = raySim(org, dir);
+          }
+        }
+      }
+      setPointer(p);
+    }
+  }
+  xrStep(time);
+  renderer.render(scene, camera);
+}
+
+let lastXR = 0.0, accT = 0.0, accN = 0, lastStat = 0.0;
+function xrStep(time) {
+  const dt = lastXR ? Math.min((time - lastXR) / 1000.0, 0.1) : 1.0 / 60.0;
+  lastXR = time;
+  const t0 = performance.now();
+  advance(dt); updateInstances();
+  accT += performance.now() - t0; accN++;
+  if (time - lastStat > 500.0) {
+    const f = lastStat ? Math.round(accN * 1000.0 / (time - lastStat)) : 0;
+    $('#xrfps').textContent = f + ' fps · sim ' + (accT / accN).toFixed(1) + 'ms';
+    accT = 0.0; accN = 0; lastStat = time;
+  }
+}
+
+async function startAR() {
+  try {
+    session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay'], domOverlay: { root: $('#ui') }
+    });
+  } catch (err) { $('#status').textContent = 'Could not start AR: ' + err.message; return; }
+  cancelAnimationFrame(previewRaf);
+  setPushing(false);
+  document.body.classList.add('inxr');
+  renderer.xr.setReferenceSpaceType('local');
+  await renderer.xr.setSession(session);
+  refSpace = renderer.xr.getReferenceSpace();
+  const viewer = await session.requestReferenceSpace('viewer');
+  hitSource = await session.requestHitTestSource({ space: viewer });
+  placing = true; root.visible = false; hint('Sweep slowly over the desk');
+  lastXR = 0.0; lastStat = 0.0; accN = 0;
+  session.addEventListener('selectstart', (e) => { if (placing) placeRequested = true; else touches.add(e.inputSource); });
+  session.addEventListener('selectend', (e) => { touches.delete(e.inputSource); });
+  session.addEventListener('end', () => {
+    renderer.setAnimationLoop(null);
+    if (hitSource) hitSource.cancel();
+    hitSource = null; session = null; touches.clear(); setPushing(false);
+    document.body.classList.remove('inxr', 'hideui');
+    lastPT = 0.0; previewLoop();
+  });
+  renderer.setAnimationLoop(xrFrame);
+}
+
+// taps on the controls must not push or place
+['#dock', '#ui .top', '#showui'].forEach((s) => $(s).addEventListener('beforexrselect', (e) => e.preventDefault()));
+
+// ---------------------------------------------------------------- controls
+$('#mode').addEventListener('click', () => {
+  mode = (mode + 1) % MODES.length;
+  $('#mode').textContent = MODES[mode]; $('#modeLabel').textContent = MODES[mode];
+  document.body.classList.toggle('aim', mode === 1);
+  if (!placing) hint(mode === 0 ? 'Drag on the screen to push' : mode === 1 ? 'Point the crosshair at the circles (drag still works)' : 'Hold the phone over the circles (drag still works)');
+  setTimeout(() => { if (!placing) hint(''); }, 2500);
+});
+$('#size').addEventListener('click', () => { sizeIx = (sizeIx + 1) % SIZES.length; $('#size').textContent = 'Size ' + SIZES[sizeIx].label; });
+$('#scatter').addEventListener('click', scatter);
+$('#color').addEventListener('click', () => { pal = (pal + 1) % PALETTES.length; $('#color').textContent = PALETTES[pal].label; applyColours(); });
+$('#spin').addEventListener('click', () => { layout.rotation.y += Math.PI * 0.5; });
+$('#move').addEventListener('click', () => { placing = true; root.visible = false; touches.clear(); setPushing(false); hint('Sweep slowly over the desk'); });
+$('#hide').addEventListener('click', () => document.body.classList.add('hideui'));
+$('#showui').addEventListener('click', () => document.body.classList.remove('hideui'));
+$('#exit').addEventListener('click', () => { if (session) session.end(); });
+$('#startAR').addEventListener('click', startAR);
+$('#color').textContent = PALETTES[pal].label;
+
+// ---------------------------------------------------------------- boot
+(async () => {
+  scatter();
+  previewLoop();
+  const btn = $('#startAR'), st = $('#status');
+  if (!window.isSecureContext) { btn.textContent = 'AR needs HTTPS'; st.textContent = 'Open this page over https:// (GitHub Pages is fine).'; return; }
+  if (!navigator.xr) { btn.textContent = 'No WebXR here'; st.textContent = 'This browser has no WebXR. Use Chrome on an Android phone.'; return; }
+  let ok = false;
+  try { ok = await navigator.xr.isSessionSupported('immersive-ar'); } catch (err) {}
+  if (ok) { btn.disabled = false; btn.textContent = 'Start AR'; st.textContent = 'AR is available on this device.'; }
+  else { btn.textContent = 'AR not supported'; st.textContent = 'WebXR is present but AR sessions are not. The preview still works.'; }
+})();
+</script>
+</body>
+</html>
