@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Boids AR</title>
+<style>
+:root{--bg:#111;--fg:#eee;--dim:#888;--acc:#feee00}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px 16px calc(24px + env(safe-area-inset-bottom))}
+h1{font-size:20px;font-weight:600;margin:4px 0 2px}
+p{margin:4px 0 12px;color:var(--dim)}
+#preview{display:block;width:100%;aspect-ratio:1/1;border-radius:6px;touch-action:none;background:#2a2a2e}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid #444;background:#222;color:var(--fg);cursor:pointer}
+button:disabled{opacity:.5}
+.row{display:flex;gap:6px;margin-top:8px}
+.row button{flex:1}
+#startAR{width:100%;margin:12px 0 4px;background:var(--acc);border-color:var(--acc);color:#111;font-weight:600}
+#status{font-size:14px}
+body.inxr main{display:none}
+#ui{position:fixed;inset:0;display:none;pointer-events:none}
+body.inxr #ui{display:block}
+#ui .top{position:absolute;top:0;left:0;right:0;padding:calc(6px + env(safe-area-inset-top)) 10px 6px;display:flex;justify-content:space-between;align-items:center;background:rgba(0,0,0,.45);font-size:13px;pointer-events:auto}
+#hint{position:absolute;left:12px;right:12px;top:calc(48px + env(safe-area-inset-top));text-align:center;font-size:16px;text-shadow:0 1px 3px #000}
+#cross{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 3px #000;display:none}
+body.aim #cross{display:block}
+#dock{position:absolute;left:0;right:0;bottom:0;padding:8px 8px calc(8px + env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(5,1fr);gap:6px;background:rgba(0,0,0,.45);pointer-events:auto}
+#dock button{padding:0 2px;font-size:14px;background:rgba(30,30,30,.85)}
+#showui{position:absolute;right:8px;top:calc(8px + env(safe-area-inset-top));min-width:44px;opacity:.35;display:none;pointer-events:auto}
+body.hideui #ui .top,body.hideui #dock,body.hideui #hint{display:none}
+body.hideui #showui{display:block}
+</style>
+</head>
+<body>
+<main>
+  <h1>Boids AR</h1>
+  <p>Reynolds flocking in a box above your desk: separation, alignment and cohesion, in 3D. Drag on the preview to attract the flock, or switch to Predator to scatter it.</p>
+  <canvas id="preview" width="640" height="640"></canvas>
+  <div class="row"><button id="pBrush">Attract</button><button id="pFlat">3D</button><button id="pReset">Reset</button></div>
+  <button id="startAR" disabled>Checking AR…</button>
+  <div id="status"></div>
+</main>
+
+<div id="ui">
+  <div class="top"><span id="xrfps">–</span><span id="modeLabel">Touch · Attract</span></div>
+  <div id="hint"></div>
+  <div id="cross"></div>
+  <button id="showui" aria-label="Show controls">UI</button>
+  <div id="dock">
+    <button id="mode" aria-label="Interaction mode">Touch</button>
+    <button id="brush" aria-label="Attract or scatter">Attract</button>
+    <button id="flat" aria-label="3D flock or flat layer">3D</button>
+    <button id="count" aria-label="Number of boids">600</button>
+    <button id="size" aria-label="Size on the desk">Size M</button>
+    <button id="color">Heading</button>
+    <button id="reset">Reset</button>
+    <button id="move">Move</button>
+    <button id="hide">Hide</button>
+    <button id="exit">Exit</button>
+  </div>
+</div>
+
+<script type="importmap">{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+}}</script>
+<script type="module">
+import * as THREE from 'three';
+
+const $ = (s) => document.querySelector(s);
+
+// ---------------------------------------------------------------- simulation
+// Sim space: the flock lives in a box x,z in [-1, 1], y in [YMIN, YMAX] above the desk (y = 0).
+// One sim unit = SIZES[sizeIx].s metres in AR.
+const YMIN = 0.06, YMAX = 0.8, FLATY = 0.18;
+const P = {
+  view: 0.18,     // neighbour radius
+  sep: 1.5, ali: 1.0, coh: 1.0,
+  speed: 0.5,     // max speed, units/s
+  noise: 0.1,     // wander
+  wall: 4.0,      // how hard the box edges steer boids back
+};
+const COUNTS = [300, 600, 1200];
+let countIx = 1, flat = false, brush = 'attract';
+const MAXN = COUNTS[COUNTS.length - 1];
+
+let n = 0;
+const X = new Float32Array(MAXN), Y = new Float32Array(MAXN), Z = new Float32Array(MAXN);
+const VX = new Float32Array(MAXN), VY = new Float32Array(MAXN), VZ = new Float32Array(MAXN);
+const AX = new Float32Array(MAXN), AY = new Float32Array(MAXN), AZ = new Float32Array(MAXN);
+
+// pointer: a point in sim space that attracts or scatters
+const ptr = { on: false, x: 0.0, y: 0.0, z: 0.0 };
+const ATTRACT_R = 0.7, PRED_R = 0.4;
+
+function reset() {
+  n = COUNTS[countIx];
+  for (let i = 0; i < n; i++) {
+    X[i] = Math.random() * 1.6 - 0.8; Z[i] = Math.random() * 1.6 - 0.8;
+    Y[i] = flat ? FLATY : YMIN + 0.1 + Math.random() * (YMAX - YMIN - 0.2);
+    const th = Math.random() * Math.PI * 2.0, ph = flat ? 0.0 : (Math.random() - 0.5) * 0.6, v = P.speed * 0.6;
+    VX[i] = Math.cos(th) * Math.cos(ph) * v; VZ[i] = Math.sin(th) * Math.cos(ph) * v; VY[i] = Math.sin(ph) * v;
+  }
+}
+function setFlat(on) {
+  flat = on;
+  if (flat) for (let i = 0; i < n; i++) { VY[i] = 0.0; }
+}
+
+// uniform grid (counting sort) for neighbour lookups
+const G = { x0: -1.4, y0: -0.2, z0: -1.4, cs: 0.0, nx: 0, ny: 0, nz: 0, start: null, items: new Int32Array(MAXN), cell: new Int32Array(MAXN) };
+function buildGrid(V) {
+  if (G.cs !== V) {
+    G.cs = V; G.nx = Math.ceil(2.8 / V); G.ny = Math.ceil(1.2 / V); G.nz = G.nx;
+    G.start = new Int32Array(G.nx * G.ny * G.nz + 1);
+  }
+  const st = G.start; st.fill(0);
+  for (let i = 0; i < n; i++) {
+    const cx = Math.min(G.nx - 1, Math.max(0, ((X[i] - G.x0) / V) | 0));
+    const cy = Math.min(G.ny - 1, Math.max(0, ((Y[i] - G.y0) / V) | 0));
+    const cz = Math.min(G.nz - 1, Math.max(0, ((Z[i] - G.z0) / V) | 0));
+    const c = (cz * G.ny + cy) * G.nx + cx; G.cell[i] = c; st[c + 1]++;
+  }
+  for (let c = 0; c < st.length - 1; c++) st[c + 1] += st[c];
+  const fill = st.slice(0, st.length - 1);
+  for (let i = 0; i < n; i++) G.items[fill[G.cell[i]]++] = i;
+}
+
+function step(dt) {
+  const V = P.view, V2 = V * V, sepR = V * 0.4, sepR2 = sepR * sepR, s = P.speed;
+  buildGrid(V);
+  const nx = G.nx, ny = G.ny, nz = G.nz, st = G.start, items = G.items;
+  for (let i = 0; i < n; i++) {
+    const xi = X[i], yi = Y[i], zi = Z[i];
+    const c = G.cell[i], cx = c % nx, cy = ((c / nx) | 0) % ny, cz = (c / (nx * ny)) | 0;
+    let cnt = 0, avx = 0.0, avy = 0.0, avz = 0.0, ox = 0.0, oy = 0.0, oz = 0.0, sx = 0.0, sy = 0.0, sz = 0.0;
+    for (let kz = Math.max(0, cz - 1); kz <= Math.min(nz - 1, cz + 1); kz++)
+      for (let ky = Math.max(0, cy - 1); ky <= Math.min(ny - 1, cy + 1); ky++)
+        for (let kx = Math.max(0, cx - 1); kx <= Math.min(nx - 1, cx + 1); kx++) {
+          const cc = (kz * ny + ky) * nx + kx;
+          for (let k = st[cc], e = st[cc + 1]; k < e; k++) {
+            const j = items[k]; if (j === i) continue;
+            const rx = X[j] - xi, ry = Y[j] - yi, rz = Z[j] - zi, d2 = rx * rx + ry * ry + rz * rz;
+            if (d2 < V2) {
+              cnt++; avx += VX[j]; avy += VY[j]; avz += VZ[j]; ox += rx; oy += ry; oz += rz;
+              if (d2 < sepR2 && d2 > 1e-10) { const d = Math.sqrt(d2), w = (1.0 - d / sepR) / d; sx -= rx * w; sy -= ry * w; sz -= rz * w; }
+            }
+          }
+        }
+    let fx = 0.0, fy = 0.0, fz = 0.0;
+    if (cnt) {
+      const ic = 1.0 / cnt; avx *= ic; avy *= ic; avz *= ic; ox *= ic; oy *= ic; oz *= ic;
+      fx += P.ali * (avx - VX[i]) * 2.0 + P.coh * (ox / V) * s * 2.0 + P.sep * sx * s * 3.0;
+      fy += P.ali * (avy - VY[i]) * 2.0 + P.coh * (oy / V) * s * 2.0 + P.sep * sy * s * 3.0;
+      fz += P.ali * (avz - VZ[i]) * 2.0 + P.coh * (oz / V) * s * 2.0 + P.sep * sz * s * 3.0;
+    }
+    // wander: a random sideways nudge perpendicular to the heading
+    {
+      const th = (Math.random() - 0.5) * 6.0 * P.noise;
+      const rx = Math.random() - 0.5, ry = flat ? 0.0 : Math.random() - 0.5, rz = Math.random() - 0.5;
+      fx += (ry * VZ[i] - rz * VY[i]) * th * 4.0;
+      fy += (rz * VX[i] - rx * VZ[i]) * th * 4.0;
+      fz += (rx * VY[i] - ry * VX[i]) * th * 4.0;
+      if (flat) { fx += -VZ[i] * th; fz += VX[i] * th; }
+    }
+    // soft walls
+    const M = 0.8, k = P.wall * s;
+    if (xi > M) fx -= (xi - M) * k * 5.0; else if (xi < -M) fx -= (xi + M) * k * 5.0;
+    if (zi > M) fz -= (zi - M) * k * 5.0; else if (zi < -M) fz -= (zi + M) * k * 5.0;
+    if (!flat) {
+      const lo = YMIN + 0.1, hi = YMAX - 0.1;
+      if (yi > hi) fy -= (yi - hi) * k * 5.0; else if (yi < lo) fy -= (yi - lo) * k * 8.0;
+    }
+    // pointer
+    if (ptr.on) {
+      const rx = ptr.x - xi, ry = flat ? 0.0 : ptr.y - yi, rz = ptr.z - zi, d = Math.hypot(rx, ry, rz) + 1e-6;
+      if (brush === 'attract' && d < ATTRACT_R) { fx += rx / d * s * 3.0; fy += ry / d * s * 3.0; fz += rz / d * s * 3.0; }
+      else if (brush === 'predator' && d < PRED_R) { const w = s * 12.0 * (1.0 - d / PRED_R); fx -= rx / d * w; fy -= ry / d * w; fz -= rz / d * w; }
+    }
+    AX[i] = fx; AY[i] = flat ? 0.0 : fy; AZ[i] = fz;
+  }
+  for (let i = 0; i < n; i++) {
+    let a = VX[i] + AX[i] * dt, b = flat ? 0.0 : VY[i] + AY[i] * dt, c = VZ[i] + AZ[i] * dt;
+    const sp = Math.hypot(a, b, c) + 1e-9, cl = Math.min(s, Math.max(s * 0.45, sp));
+    a *= cl / sp; b *= cl / sp; c *= cl / sp;
+    VX[i] = a; VY[i] = b; VZ[i] = c;
+    X[i] += a * dt; Z[i] += c * dt;
+    if (flat) Y[i] += (FLATY - Y[i]) * 0.08; // glide down to the layer when switching to flat
+    else Y[i] = Math.min(YMAX, Math.max(YMIN, Y[i] + b * dt));
+    // hard stop well outside the box, in case a predator flings someone out
+    X[i] = Math.min(1.3, Math.max(-1.3, X[i])); Z[i] = Math.min(1.3, Math.max(-1.3, Z[i]));
+  }
+}
+
+// fixed 60 Hz steps, at most 2 per frame so a slow phone degrades to slow motion rather than stalling
+let acc = 0.0;
+function advance(dt) {
+  acc = Math.min(acc + dt * 60.0, 2.0);
+  while (acc >= 1.0) { step(1.0 / 60.0); acc -= 1.0; }
+}
+
+// ---------------------------------------------------------------- scene (shared by the preview and AR)
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2.0));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(0.3, 1.0, 0.5); scene.add(sun);
+
+// root = desk pose (local +Y is the desk normal); layout carries the sim-unit -> metre scale
+const root = new THREE.Group(); scene.add(root);
+const layout = new THREE.Group(); root.add(layout);
+const SIZES = [{ label: 'S', s: 0.1 }, { label: 'M', s: 0.15 }, { label: 'L', s: 0.22 }];
+let sizeIx = 1;
+layout.scale.setScalar(SIZES[sizeIx].s);
+
+// boid: a three-sided pyramid with its tip along +Z
+const LEN = 0.075;
+const boidGeo = new THREE.ConeGeometry(0.28, 1.0, 3, 1).rotateX(Math.PI * 0.5).scale(LEN, LEN * 0.55, LEN);
+const boids = new THREE.InstancedMesh(boidGeo, new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }), MAXN);
+boids.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+boids.frustumCulled = false;
+layout.add(boids);
+
+// contact shadow on the desk under each boid; instance colour .r is used as its opacity
+const shC = document.createElement('canvas'); shC.width = 64; shC.height = 64;
+{ const g = shC.getContext('2d'), gr = g.createRadialGradient(32.0, 32.0, 6.0, 32.0, 32.0, 32.0);
+  gr.addColorStop(0.0, 'rgba(0,0,0,0.55)'); gr.addColorStop(1.0, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); }
+const shMat = new THREE.MeshBasicMaterial({ color: 0xffffff, map: new THREE.CanvasTexture(shC), transparent: true, depthWrite: false });
+shMat.onBeforeCompile = (sh) => {
+  sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>',
+    '#if defined( USE_INSTANCING_COLOR ) || defined( USE_COLOR )\n  diffuseColor.a *= vColor.r;\n#endif\n  diffuseColor.rgb = vec3( 0.0 );');
+};
+const shadows = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.0, 1.0).rotateX(-Math.PI * 0.5), shMat, MAXN);
+shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+shadows.frustumCulled = false; shadows.renderOrder = -1;
+layout.add(shadows);
+
+// pointer marker: a faint sphere at the effect radius, plus a ring on the desk below it
+const ptrSphere = new THREE.Mesh(new THREE.SphereGeometry(1.0, 24, 12), new THREE.MeshBasicMaterial({ color: 0xfeee00, wireframe: true, transparent: true, opacity: 0.18, depthWrite: false }));
+const ptrRing = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.0, 40).rotateX(-Math.PI * 0.5), new THREE.MeshBasicMaterial({ color: 0xfeee00, transparent: true, opacity: 0.5, depthWrite: false }));
+ptrSphere.visible = ptrRing.visible = false;
+layout.add(ptrSphere, ptrRing);
+
+// faint corner ticks showing the box footprint
+{
+  const pts = [];
+  for (const sx of [-1.0, 1.0]) for (const sz of [-1.0, 1.0]) {
+    pts.push(sx, 0.002, sz, sx * 0.85, 0.002, sz, sx, 0.002, sz, sx, 0.002, sz * 0.85);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  layout.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 })));
+}
+
+// preview-only desk
+const desk = new THREE.Mesh(new THREE.PlaneGeometry(6.0, 6.0).rotateX(-Math.PI * 0.5), new THREE.MeshLambertMaterial({ color: 0x5a5650 }));
+desk.position.y = -0.001; layout.add(desk);
+
+const reticle = new THREE.Mesh(new THREE.RingGeometry(0.045, 0.06, 40).rotateX(-Math.PI * 0.5), new THREE.MeshBasicMaterial({ color: 0xfeee00 }));
+reticle.matrixAutoUpdate = false; reticle.visible = false; scene.add(reticle);
+
+// colour schemes
+const PALETTES = ['Heading', 'Height', 'White'];
+let pal = 0;
+const HUES = Array.from({ length: 16 }, (_, i) => new THREE.Color().setHSL(i / 16.0, 0.8, 0.62));
+const LOW = new THREE.Color(0x3a5bd9), HIGH = new THREE.Color(0xffd166), WHITE = new THREE.Color(0xf2f2f2);
+
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3(1.0, 1.0, 1.0);
+const fwd = new THREE.Vector3(0.0, 0.0, 1.0), v3 = new THREE.Vector3(), col = new THREE.Color(), shCol = new THREE.Color();
+function updateInstances() {
+  boids.count = n; shadows.count = n;
+  for (let i = 0; i < n; i++) {
+    const sp = Math.hypot(VX[i], VY[i], VZ[i]) + 1e-9;
+    v3.set(VX[i] / sp, VY[i] / sp, VZ[i] / sp);
+    q.setFromUnitVectors(fwd, v3);
+    p3.set(X[i], Y[i], Z[i]);
+    m4.compose(p3, q, s3.set(1.0, 1.0, 1.0)); boids.setMatrixAt(i, m4);
+    if (pal === 0) col.copy(HUES[(((Math.atan2(VZ[i], VX[i]) + Math.PI) / (Math.PI * 2.0)) * 16.0 | 0) & 15]);
+    else if (pal === 1) col.copy(LOW).lerp(HIGH, Math.min(1.0, Math.max(0.0, (Y[i] - YMIN) / (YMAX - YMIN))));
+    else col.copy(WHITE);
+    boids.setColorAt(i, col);
+    // shadow grows and fades with height
+    const h = Y[i];
+    p3.set(X[i], 0.003, Z[i]);
+    m4.compose(p3, q.identity(), s3.set(0.07 + h * 0.12, 1.0, 0.07 + h * 0.12)); shadows.setMatrixAt(i, m4);
+    shadows.setColorAt(i, shCol.setRGB(Math.max(0.0, 1.0 - h * 1.1), 0.0, 0.0));
+  }
+  boids.instanceMatrix.needsUpdate = true; boids.instanceColor.needsUpdate = true;
+  shadows.instanceMatrix.needsUpdate = true; shadows.instanceColor.needsUpdate = true;
+  const R = brush === 'attract' ? 0.12 : PRED_R;
+  ptrSphere.visible = ptr.on && !hidePtrSphere; ptrRing.visible = ptr.on;
+  if (ptr.on) {
+    ptrSphere.position.set(ptr.x, flat ? FLATY : ptr.y, ptr.z); ptrSphere.scale.setScalar(R);
+    ptrRing.position.set(ptr.x, 0.004, ptr.z); ptrRing.scale.setScalar(R);
+    const c = brush === 'attract' ? 0xfeee00 : 0xff5050;
+    ptrSphere.material.color.setHex(c); ptrRing.material.color.setHex(c);
+  }
+}
+let hidePtrSphere = false;
+
+// ---------------------------------------------------------------- pointer from rays
+const inv = new THREE.Matrix4(), lo = new THREE.Vector3(), ld = new THREE.Vector3();
+function flockCentre(out) {
+  let cx = 0.0, cy = 0.0, cz = 0.0;
+  for (let i = 0; i < n; i++) { cx += X[i]; cy += Y[i]; cz += Z[i]; }
+  return out.set(cx / n, cy / n, cz / n);
+}
+const centre = new THREE.Vector3();
+// world ray -> sim-space point. Flat: hit the flock's layer. 3D: the point on the ray nearest the
+// flock's centre, so dragging across the flock sweeps the pointer through it.
+function rayPoint(o, d) {
+  inv.copy(layout.matrixWorld).invert();
+  lo.copy(o).applyMatrix4(inv); ld.copy(d).transformDirection(inv);
+  let t;
+  if (flat) {
+    if (Math.abs(ld.y) < 1e-4) return null;
+    t = (FLATY - lo.y) / ld.y;
+  } else {
+    flockCentre(centre);
+    t = centre.sub(lo).dot(ld);
+  }
+  if (t <= 0.0) return null;
+  const x = lo.x + ld.x * t, y = lo.y + ld.y * t, z = lo.z + ld.z * t;
+  if (Math.abs(x) > 1.6 || Math.abs(z) > 1.6 || y < -0.2 || y > 1.4) return null;
+  return [x, Math.min(YMAX, Math.max(YMIN, y)), z];
+}
+function setPtr(p) {
+  if (!p) { ptr.on = false; return; }
+  ptr.on = true; ptr.x = p[0]; ptr.y = p[1]; ptr.z = p[2];
+}
+
+// ---------------------------------------------------------------- preview (ordinary 3D view on the page)
+const PC = $('#preview');
+const prev = new THREE.WebGLRenderer({ canvas: PC, antialias: true });
+prev.setPixelRatio(Math.min(window.devicePixelRatio, 2.0));
+prev.setClearColor(0x2a2a2e);
+const pcam = new THREE.PerspectiveCamera(45.0, 1.0, 0.01, 20.0);
+let previewRaf = 0, lastPT = 0.0, orbit = 0.0, pvDown = false;
+function sizePreview() { const w = PC.clientWidth || 640; prev.setSize(w, w, false); }
+function previewLoop(t = 0.0) {
+  const dt = lastPT ? Math.min((t - lastPT) / 1000.0, 0.1) : 1.0 / 60.0; lastPT = t;
+  orbit += dt * (pvDown ? 0.0 : 0.06);
+  const s = SIZES[sizeIx].s;
+  pcam.position.set(Math.sin(orbit) * 0.42 * s / 0.15, 0.3 * s / 0.15, Math.cos(orbit) * 0.42 * s / 0.15);
+  pcam.lookAt(0.0, 0.05 * s / 0.15, 0.0);
+  pcam.updateMatrixWorld(); layout.updateMatrixWorld(true);
+  if (pvDown && pvLast) setPtr(pvRay(pvLast));
+  advance(dt); updateInstances();
+  prev.render(scene, pcam);
+  previewRaf = requestAnimationFrame(previewLoop);
+}
+const rc = new THREE.Raycaster(), ndc = new THREE.Vector2();
+let pvLast = null;
+function pvRay(e) {
+  const b = PC.getBoundingClientRect();
+  ndc.set(((e.clientX - b.left) / b.width) * 2.0 - 1.0, -((e.clientY - b.top) / b.height) * 2.0 + 1.0);
+  rc.setFromCamera(ndc, pcam);
+  return rayPoint(rc.ray.origin, rc.ray.direction);
+}
+PC.addEventListener('pointerdown', (e) => { try { PC.setPointerCapture(e.pointerId); } catch (err) {} pvDown = true; pvLast = { clientX: e.clientX, clientY: e.clientY }; });
+PC.addEventListener('pointermove', (e) => { if (pvDown) pvLast = { clientX: e.clientX, clientY: e.clientY }; });
+['pointerup', 'pointercancel'].forEach((ev) => PC.addEventListener(ev, () => { pvDown = false; pvLast = null; ptr.on = false; }));
+window.addEventListener('resize', sizePreview);
+
+// ---------------------------------------------------------------- AR
+const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
+renderer.setPixelRatio(1.0);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setFramebufferScaleFactor(0.75);
+renderer.domElement.style.display = 'none';
+document.body.appendChild(renderer.domElement);
+const camera = new THREE.PerspectiveCamera(60.0, window.innerWidth / window.innerHeight, 0.01, 20.0);
+
+let session = null, refSpace = null, hitSource = null, placing = true, placeRequested = false, lastHit = null;
+const MODES = ['Touch', 'Aim', 'Phone'];
+let mode = 0;
+const touches = new Set();
+const mtx = new THREE.Matrix4(), org = new THREE.Vector3(), dir = new THREE.Vector3();
+
+function hint(s) { $('#hint').textContent = s; }
+function modeHint() {
+  const verb = brush === 'attract' ? 'attract' : 'scatter';
+  return mode === 0 ? 'Drag on the screen to ' + verb + ' the flock'
+    : mode === 1 ? 'Point the crosshair at the flock to ' + verb + ' it (drag still works)'
+    : 'Move the phone into the flock to ' + verb + ' it (drag still works)';
+}
+function flashHint(s, ms) { hint(s); setTimeout(() => { if (!placing) hint(''); }, ms); }
+function updateLabel() { $('#modeLabel').textContent = MODES[mode] + ' · ' + (brush === 'attract' ? 'Attract' : 'Predator'); }
+
+function placeAt(pose) {
+  mtx.fromArray(pose.transform.matrix);
+  const pos = new THREE.Vector3().setFromMatrixPosition(mtx);
+  const up = new THREE.Vector3(0.0, 1.0, 0.0).applyMatrix4(new THREE.Matrix4().extractRotation(mtx)).normalize();
+  const cam = new THREE.Vector3(); renderer.xr.getCamera().getWorldPosition(cam);
+  const z = cam.clone().sub(pos); z.addScaledVector(up, -z.dot(up));
+  if (z.lengthSq() < 1e-6) z.set(1.0, 0.0, 0.0).cross(up);
+  z.normalize();
+  const x = up.clone().cross(z).normalize();
+  root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, up, z));
+  root.position.copy(pos);
+  root.visible = true; placing = false; reticle.visible = false;
+  root.updateMatrixWorld(true);
+  flashHint(modeHint(), 3000);
+}
+
+function poseRay(pose) {
+  mtx.fromArray(pose.transform.matrix);
+  org.setFromMatrixPosition(mtx);
+  dir.set(0.0, 0.0, -1.0).applyMatrix4(new THREE.Matrix4().extractRotation(mtx)).normalize();
+  return rayPoint(org, dir);
+}
+
+function xrFrame(time, frame) {
+  hidePtrSphere = false;
+  if (frame) {
+    if (placing && hitSource) {
+      const hits = frame.getHitTestResults(hitSource);
+      if (hits.length) {
+        lastHit = hits[0].getPose(refSpace);
+        reticle.visible = true; reticle.matrix.fromArray(lastHit.transform.matrix);
+        hint('Tap to place on your desk');
+      } else { reticle.visible = false; lastHit = null; hint('Sweep slowly over the desk'); }
+      if (placeRequested && lastHit) placeAt(lastHit);
+    }
+    placeRequested = false;
+    if (!placing) {
+      let p = null;
+      for (const src of touches) { const pose = frame.getPose(src.targetRaySpace, refSpace); if (pose) { p = poseRay(pose); if (p) break; } }
+      if (!p && mode > 0) {
+        const vp = frame.getViewerPose(refSpace);
+        if (vp) {
+          if (mode === 1) p = poseRay(vp);
+          else {
+            // Phone: the phone itself is the attractor / predator
+            mtx.fromArray(vp.transform.matrix); org.setFromMatrixPosition(mtx);
+            inv.copy(layout.matrixWorld).invert(); lo.copy(org).applyMatrix4(inv);
+            if (Math.abs(lo.x) < 1.6 && Math.abs(lo.z) < 1.6 && lo.y > -0.2 && lo.y < 1.6) { p = [lo.x, lo.y, lo.z]; hidePtrSphere = true; }
+          }
+        }
+      }
+      setPtr(p);
+    }
+  }
+  xrStep(time);
+  renderer.render(scene, camera);
+}
+
+let lastXR = 0.0, accT = 0.0, accN = 0, lastStat = 0.0;
+function xrStep(time) {
+  const dt = lastXR ? Math.min((time - lastXR) / 1000.0, 0.1) : 1.0 / 60.0;
+  lastXR = time;
+  const t0 = performance.now();
+  advance(dt); updateInstances();
+  accT += performance.now() - t0; accN++;
+  if (time - lastStat > 500.0) {
+    const f = lastStat ? Math.round(accN * 1000.0 / (time - lastStat)) : 0;
+    $('#xrfps').textContent = f + ' fps · sim ' + (accT / accN).toFixed(1) + 'ms · ' + n;
+    accT = 0.0; accN = 0; lastStat = time;
+  }
+}
+
+async function startAR() {
+  try {
+    session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay'], domOverlay: { root: $('#ui') }
+    });
+  } catch (err) { $('#status').textContent = 'Could not start AR: ' + err.message; return; }
+  cancelAnimationFrame(previewRaf);
+  ptr.on = false; pvDown = false;
+  desk.visible = false;
+  root.position.set(0.0, 0.0, 0.0); root.quaternion.identity();
+  document.body.classList.add('inxr');
+  renderer.xr.setReferenceSpaceType('local');
+  await renderer.xr.setSession(session);
+  refSpace = renderer.xr.getReferenceSpace();
+  const viewer = await session.requestReferenceSpace('viewer');
+  hitSource = await session.requestHitTestSource({ space: viewer });
+  placing = true; root.visible = false; hint('Sweep slowly over the desk');
+  lastXR = 0.0; lastStat = 0.0; accN = 0;
+  session.addEventListener('selectstart', (e) => { if (placing) placeRequested = true; else touches.add(e.inputSource); });
+  session.addEventListener('selectend', (e) => { touches.delete(e.inputSource); });
+  session.addEventListener('end', () => {
+    renderer.setAnimationLoop(null);
+    if (hitSource) hitSource.cancel();
+    hitSource = null; session = null; touches.clear(); ptr.on = false;
+    document.body.classList.remove('inxr', 'hideui');
+    root.position.set(0.0, 0.0, 0.0); root.quaternion.identity(); root.visible = true; desk.visible = true;
+    lastPT = 0.0; previewLoop();
+  });
+  renderer.setAnimationLoop(xrFrame);
+}
+
+// taps on the controls must not steer the flock or place
+['#dock', '#ui .top', '#showui'].forEach((s) => $(s).addEventListener('beforexrselect', (e) => e.preventDefault()));
+
+// ---------------------------------------------------------------- controls
+function toggleBrush() {
+  brush = brush === 'attract' ? 'predator' : 'attract';
+  const t = brush === 'attract' ? 'Attract' : 'Predator';
+  $('#brush').textContent = t; $('#pBrush').textContent = t; updateLabel();
+  if (session && !placing) flashHint(modeHint(), 2500);
+}
+function toggleFlat() {
+  setFlat(!flat);
+  const t = flat ? 'Flat' : '3D';
+  $('#flat').textContent = t; $('#pFlat').textContent = t;
+}
+$('#mode').addEventListener('click', () => {
+  mode = (mode + 1) % MODES.length;
+  $('#mode').textContent = MODES[mode]; updateLabel();
+  document.body.classList.toggle('aim', mode === 1);
+  if (!placing) flashHint(modeHint(), 2500);
+});
+$('#brush').addEventListener('click', toggleBrush);
+$('#pBrush').addEventListener('click', toggleBrush);
+$('#flat').addEventListener('click', toggleFlat);
+$('#pFlat').addEventListener('click', toggleFlat);
+$('#count').addEventListener('click', () => { countIx = (countIx + 1) % COUNTS.length; $('#count').textContent = COUNTS[countIx]; reset(); });
+$('#size').addEventListener('click', () => { sizeIx = (sizeIx + 1) % SIZES.length; $('#size').textContent = 'Size ' + SIZES[sizeIx].label; layout.scale.setScalar(SIZES[sizeIx].s); });
+$('#color').addEventListener('click', () => { pal = (pal + 1) % PALETTES.length; $('#color').textContent = PALETTES[pal]; });
+$('#reset').addEventListener('click', reset);
+$('#pReset').addEventListener('click', reset);
+$('#move').addEventListener('click', () => { placing = true; root.visible = false; touches.clear(); ptr.on = false; hint('Sweep slowly over the desk'); });
+$('#hide').addEventListener('click', () => document.body.classList.add('hideui'));
+$('#showui').addEventListener('click', () => document.body.classList.remove('hideui'));
+$('#exit').addEventListener('click', () => { if (session) session.end(); });
+$('#startAR').addEventListener('click', startAR);
+
+// ---------------------------------------------------------------- boot
+(async () => {
+  reset(); sizePreview(); previewLoop();
+  const btn = $('#startAR'), st = $('#status');
+  if (!window.isSecureContext) { btn.textContent = 'AR needs HTTPS'; st.textContent = 'Open this page over https:// (GitHub Pages is fine).'; return; }
+  if (!navigator.xr) { btn.textContent = 'No WebXR here'; st.textContent = 'This browser has no WebXR. Use Chrome on an Android phone.'; return; }
+  let ok = false;
+  try { ok = await navigator.xr.isSessionSupported('immersive-ar'); } catch (err) {}
+  if (ok) { btn.disabled = false; btn.textContent = 'Start AR'; st.textContent = 'AR is available on this device.'; }
+  else { btn.textContent = 'AR not supported'; st.textContent = 'WebXR is present but AR sessions are not. The preview still works.'; }
+})();
+</script>
+</body>
+</html>
