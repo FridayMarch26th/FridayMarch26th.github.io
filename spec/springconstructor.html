@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spring Constructor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: playful lab toy, precise and quiet; the creature is the star
+   IDEA: a physics bench: a lit test track with a ruler on the floor
+   PICTURE: the live mass-spring stage, full width, creature walking on a measured ground
+   COLOUR and TYPE: greys with signal blue muscles, deep blue pinned masses; IBM Plex Sans Condensed + Plex Mono
+   LAYOUT: modest title, toolbar, stage, then wave strip / selection / world controls in a row */
+:root{color-scheme:light dark;
+ --bg:light-dark(#e9ecef,#0e1013);--panel:light-dark(#f7f8f9,#16191d);--ink:light-dark(#15191e,#e4e7eb);
+ --mute:light-dark(#5f6670,#8d949d);--line:light-dark(#c9ced4,#2c3137);--spring:light-dark(#7c838c,#7d858f);
+ --muscle:light-dark(#1d6fe8,#3d8bff);--pin:light-dark(#0b2f6e,#a8c7ff);--stage:light-dark(#f3f4f6,#121418);--floor:light-dark(#d9dde2,#1c2026)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "IBM Plex Sans Condensed",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding:clamp(16px,3vw,36px) max(4vw,14px) 40px}
+h1{font:600 clamp(22px,2.6vw,28px)/1.05 "IBM Plex Sans Condensed",system-ui,sans-serif;margin:0 0 4px;letter-spacing:-0.01em;text-wrap:balance}
+.sub{color:var(--mute);margin:0 0 14px;max-width:80ch;font-size:14px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+button,select{font:500 13px "IBM Plex Sans Condensed",system-ui,sans-serif;min-height:34px;padding:0 12px;border-radius:0;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--pin);outline-offset:2px}
+button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.go{background:var(--muscle);color:#fff;border-color:var(--muscle);min-width:80px}
+.seg{display:inline-flex;border:1px solid var(--line)}
+.seg button{border:0;border-radius:0}
+.sp{flex:1}
+.stage{position:relative;height:clamp(340px,56vh,560px);background:var(--stage);border:1px solid var(--line);overflow:hidden;touch-action:none}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+.hud{position:absolute;left:12px;top:8px;font:12px "IBM Plex Mono",monospace;color:var(--mute);pointer-events:none;display:flex;gap:16px;flex-wrap:wrap}
+.hud b{color:var(--ink);font-weight:600;white-space:nowrap}
+.hint{position:absolute;right:12px;bottom:8px;font-size:12px;color:var(--mute);pointer-events:none;text-align:right;max-width:60%}
+.grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr);gap:10px;margin-top:10px}
+.card{background:var(--panel);border:1px solid var(--line);padding:12px 14px}
+.card h2{font:600 13px "IBM Plex Sans Condensed",sans-serif;margin:0 0 8px;color:var(--mute)}
+.wave{position:relative;height:100px;cursor:ew-resize;touch-action:none}
+.wave canvas{position:absolute;inset:0;width:100%;height:100%}
+.row{display:grid;grid-template-columns:7em minmax(0,1fr) 4em;gap:8px;align-items:center;margin:2px 0;font-size:13px}
+.row output{text-align:right;font-family:"IBM Plex Mono",monospace;font-size:12px;font-variant-numeric:tabular-nums;color:var(--mute)}
+input[type=range]{width:100%;accent-color:var(--muscle);height:24px}
+.small{font-size:12px;color:var(--mute);margin:6px 0 0}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+textarea{width:100%;height:84px;font:13px/1.4 ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:0;background:var(--stage);color:var(--ink);padding:8px;resize:vertical}
+.empty{color:var(--mute);font-size:13px}
+kbd{font:11px "IBM Plex Mono",monospace;border:1px solid var(--line);padding:0 4px}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.grid .card:first-child{grid-column:1/-1}}
+@media(max-width:600px){.grid{grid-template-columns:minmax(0,1fr)}.hint{display:none}.sp{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Spring constructor</h1>
+<p class="sub">Build a creature from masses and springs, then make some springs into muscles that pulse on one shared wave. Set the muscle phases right and it walks. A tribute to Sodaconstructor (2000).</p>
+
+<div class="bar">
+ <button id="play" class="go">Play</button>
+ <button id="reset" title="Back to the built pose">Reset</button>
+ <span class="seg" role="group" aria-label="Tool">
+  <button data-tool="build" class="on" title="Build (1)">Build</button>
+  <button data-tool="move" title="Move / grab (2)">Move</button>
+  <button data-tool="erase" title="Delete (3)">Delete</button>
+ </span>
+ <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+ <span class="sp"></span>
+ <select id="preset" aria-label="Preset">
+  <option value="walker">Preset: Walker</option>
+  <option value="hexapod">Preset: Hexapod</option>
+  <option value="caterpillar">Preset: Caterpillar</option>
+  <option value="hopper">Preset: Hopper</option>
+  <option value="roller">Preset: Roller</option>
+  <option value="seaweed">Preset: Seaweed (pinned)</option>
+  <option value="blank">Blank bench</option>
+ </select>
+ <button id="follow" class="on" title="Camera follows the creature">Follow</button>
+</div>
+
+<div class="stage" id="stage">
+ <canvas id="cv"></canvas>
+ <div class="hud"><span>Distance <b id="dist">0.0 m</b></span><span>Time <b id="time">0.0 s</b></span><span><b id="count"></b></span></div>
+ <div class="hint" id="hint"></div>
+</div>
+
+<div class="grid">
+ <div class="card">
+  <h2>Wave</h2>
+  <div class="wave" id="wavebox"><canvas id="wv"></canvas></div>
+  <p class="small">Each blue dot is a muscle riding the shared wave: high means stretched, low means squeezed. Select a muscle, then drag along the wave to set its phase.</p>
+  <div class="row"><label for="speed">Wave speed</label><input id="speed" type="range" min="0.1" max="3" step="0.05"><output id="speedO"></output></div>
+  <div class="row"><label for="amp">Amplitude</label><input id="amp" type="range" min="0" max="0.6" step="0.01"><output id="ampO"></output></div>
+ </div>
+ <div class="card">
+  <h2>Selection</h2>
+  <div id="sel"><p class="empty">Click a mass or a spring to edit it.</p></div>
+ </div>
+ <div class="card">
+  <h2>World</h2>
+  <div class="row"><label for="g">Gravity</label><input id="g" type="range" min="0" max="2000" step="10"><output id="gO"></output></div>
+  <div class="row"><label for="fr">Friction</label><input id="fr" type="range" min="0" max="1" step="0.01"><output id="frO"></output></div>
+  <div class="row"><label for="k">Stiffness</label><input id="k" type="range" min="200" max="8000" step="50"><output id="kO"></output></div>
+  <div class="row"><label for="sd">Damping</label><input id="sd" type="range" min="0" max="60" step="1"><output id="sdO"></output></div>
+  <details><summary class="small" style="cursor:pointer">Save or load a model</summary>
+   <textarea id="io" spellcheck="false" aria-label="Model JSON"></textarea>
+   <div class="btns"><button id="exp">Show current</button><button id="copy">Copy</button><button id="imp">Load</button></div>
+   <p class="small" id="ioMsg"></p>
+  </details>
+ </div>
+</div>
+<p class="small" style="margin-top:14px">Keys: <kbd>Space</kbd> play/pause · <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> tools · <kbd>M</kbd> muscle on/off · <kbd>F</kbd> pin a mass · <kbd>Del</kbd> delete selection · <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo</p>
+</div>
+
+<script>
+{
+// ---- physics core (shared by page + node tests) ----
+const TAU = Math.PI * 2;
+function newWorld() {
+  return { m: [], s: [], t: 0, g: 900, fr: 0.9, k: 3000, sd: 18, air: 0.002, speed: 1.0, amp: 0.3 };
+}
+function addMass(w, x, y) { const m = { x, y, px: x, py: y, fixed: false }; w.m.push(m); return m; }
+function addSpring(w, a, b, muscle, ph, am) {
+  const ma = w.m[a], mb = w.m[b];
+  const s = { a, b, L: Math.hypot(mb.x - ma.x, mb.y - ma.y), muscle: !!muscle, ph: ph || 0.0, am: am == null ? 1.0 : am };
+  w.s.push(s); return s;
+}
+function target(w, s) {
+  return s.muscle ? s.L * (1.0 + w.amp * s.am * Math.sin(TAU * (w.speed * w.t - s.ph))) : s.L;
+}
+function step(w, dt) {
+  const n = w.m.length, fx = new Float64Array(n), fy = new Float64Array(n).fill(-w.g);
+  for (const s of w.s) {
+    const A = w.m[s.a], B = w.m[s.b];
+    const dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy) || 1e-6;
+    const ux = dx / d, uy = dy / d;
+    const rv = ((B.x - B.px) - (A.x - A.px)) * ux + ((B.y - B.py) - (A.y - A.py)) * uy;
+    const f = w.k * (d - target(w, s)) + w.sd * rv / dt;
+    fx[s.a] += f * ux; fy[s.a] += f * uy; fx[s.b] -= f * ux; fy[s.b] -= f * uy;
+  }
+  const dt2 = dt * dt;
+  for (let i = 0; i < n; i++) {
+    const m = w.m[i];
+    if (m.fixed) { m.px = m.x; m.py = m.y; continue; }
+    let nx = m.x + (m.x - m.px) * (1.0 - w.air) + fx[i] * dt2;
+    let ny = m.y + (m.y - m.py) * (1.0 - w.air) + fy[i] * dt2;
+    m.px = m.x; m.py = m.y;
+    if (ny < 0.0) { ny = 0.0; m.py = 0.0; nx = m.x + (nx - m.x) * (1.0 - w.fr); }
+    m.x = nx; m.y = ny;
+  }
+  w.t += dt;
+}
+function centroidX(w) { let s = 0.0; for (const m of w.m) s += m.x; return w.m.length ? s / w.m.length : 0.0; }
+
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d'), wv = $('wv'), wctx = wv.getContext('2d'), stage = $('stage');
+let w = newWorld(), playing = false, snap = null, tool = 'build', follow = true, sel = null, undoStack = [];
+let camX = 0.0, startX = 0.0, W = 0, H = 0, dpr = 1, sc = 1.0, acc = 0.0, last = 0, drag = null, hover = null;
+const FLOOR = 70, R = 6;
+
+// ---------- serialise ----------
+const KEYS = ['g','fr','k','sd','air','speed','amp'];
+function ser(){return JSON.stringify({v:1,world:Object.fromEntries(KEYS.map(k=>[k,w[k]])),
+ m:w.m.map(m=>[+m.x.toFixed(2),+m.y.toFixed(2),m.fixed?1:0]),
+ s:w.s.map(s=>[s.a,s.b,+s.L.toFixed(2),s.muscle?1:0,+s.ph.toFixed(4),+s.am.toFixed(3)])})}
+function load(str){
+ const d = JSON.parse(str), nw = newWorld();
+ for (const k of KEYS) if (typeof d.world?.[k] === 'number') nw[k] = d.world[k];
+ for (const m of d.m) { const o = addMass(nw, +m[0], +m[1]); o.fixed = !!m[2]; }
+ for (const s of d.s) { if (!nw.m[s[0]] || !nw.m[s[1]]) continue; const o = addSpring(nw, s[0]|0, s[1]|0, !!s[3], +s[4], +s[5]); o.L = +s[2]; }
+ w = nw; sel = null; syncSliders(); renderSel();
+}
+function pushUndo(){undoStack.push(ser()); if (undoStack.length > 80) undoStack.shift();}
+function edited(){ if (!playing) snap = null; }
+
+// ---------- presets ----------
+function preset(name){
+ w = newWorld();
+ if (name === 'walker') {
+  w.amp = 0.2;
+  [[0,110],[140,110],[0,70],[140,70],[-20,0],[40,0],[100,0],[160,0]].forEach(p => addMass(w, 140.0 - p[0], p[1] + 1.0));
+  [[0,1],[2,3],[0,2],[1,3],[0,3],[1,2]].forEach(s => addSpring(w, s[0], s[1]));
+  const ph = [0.875,0.75,1.0,1.0,0.875,0.625,0.75,0.875];
+  [[0,4],[2,4],[0,5],[2,5],[1,6],[3,6],[1,7],[3,7]].forEach((s,i) => addSpring(w, s[0], s[1], true, ph[i], 1.0));
+ } else if (name === 'hexapod') {
+  w.amp = 0.25;
+  [[0,100],[100,100],[200,100],[0,64],[100,64],[200,64],[-20,0],[30,0],[75,0],[125,0],[170,0],[220,0]].forEach(p => addMass(w, p[0], p[1] + 1.0));
+  [[0,1],[1,2],[3,4],[4,5],[0,3],[1,4],[2,5],[0,4],[1,3],[1,5],[2,4]].forEach(s => addSpring(w, s[0], s[1]));
+  const ph = [0,0.875,0.75,0.625,0,0.75,0.125,0.25,0.375,1.0,0.5,0.75];
+  [[0,6],[3,6],[0,7],[3,7],[1,8],[4,8],[1,9],[4,9],[2,10],[5,10],[2,11],[5,11]].forEach((s,i) => addSpring(w, s[0], s[1], true, ph[i], 1.0));
+ } else if (name === 'caterpillar') {
+  w.amp = 0.3;
+  const n = 6, sp = 36, h = 34, ph = [1.0,1.0,1.0,0.125,1.0,0.125];
+  for (let i = 0; i <= n; i++) { addMass(w, i * sp, 1.0); addMass(w, i * sp, h + 1.0); }
+  for (let i = 0; i <= n; i++) addSpring(w, 2 * i, 2 * i + 1);
+  for (let i = 0; i < n; i++) { const a = 2 * i, b = a + 2; addSpring(w, a, b); addSpring(w, a + 1, b + 1, true, ph[i], 1.0); addSpring(w, a, b + 1); addSpring(w, a + 1, b); }
+ } else if (name === 'hopper') {
+  w.amp = 0.3;
+  [[50,140],[0,90],[100,90],[50,60],[10,0],[90,0]].forEach(p => addMass(w, p[0], p[1] + 1.0));
+  [[0,1],[0,2],[1,3],[2,3],[1,2],[0,3]].forEach(s => addSpring(w, s[0], s[1]));
+  const ph = [0,0.25,0.5,0.25];
+  [[1,4],[3,4],[2,5],[3,5]].forEach((s,i) => addSpring(w, s[0], s[1], true, ph[i], 1.0));
+  addSpring(w, 4, 5);
+ } else if (name === 'seaweed') {
+  w.amp = 0.15;
+  const n = 4, wd = 44, h = 40;
+  for (let i = 0; i <= n; i++) { addMass(w, 0.0, i * h); addMass(w, wd, i * h); }
+  w.m[0].fixed = w.m[1].fixed = true;
+  for (let i = 0; i < n; i++) { const a = 2 * i, b = a + 2; addSpring(w, a, b, true, i * 0.08, 1.0); addSpring(w, a + 1, b + 1, true, i * 0.08 + 0.5, 1.0); addSpring(w, b, b + 1); addSpring(w, a, b + 1); addSpring(w, a + 1, b); }
+  addSpring(w, 0, 1);
+ } else if (name === 'roller') {
+  const n = 12, Rr = 60;
+  addMass(w, 0.0, Rr + 2.0);
+  for (let i = 0; i < n; i++) { const a = i / n * TAU; addMass(w, Math.cos(a) * Rr, Rr + 2.0 + Math.sin(a) * Rr); }
+  for (let i = 0; i < n; i++) addSpring(w, 1 + i, 1 + (i + 1) % n);
+  for (let i = 0; i < n; i++) addSpring(w, 0, 1 + i, true, 2.0 * i / n % 1.0, 1.0);
+ }
+ sel = null; snap = null; undoStack = []; w.t = 0.0;
+ camX = w.m.length ? centroidX(w) : 0.0; startX = camX;
+ syncSliders(); renderSel();
+}
+
+// ---------- view ----------
+function resize(){
+ const r = stage.getBoundingClientRect(); dpr = window.devicePixelRatio || 1;
+ W = r.width; H = r.height; cv.width = W * dpr; cv.height = H * dpr;
+ sc = Math.max(0.55, Math.min(1.25, W / 900));
+ const b = $('wavebox').getBoundingClientRect(); wv.width = b.width * dpr; wv.height = b.height * dpr;
+}
+const sx = x => (x - camX) * sc + W / 2, sy = y => H - FLOOR - y * sc;
+const wx = X => (X - W / 2) / sc + camX, wy = Y => (H - FLOOR - Y) / sc;
+let C = {};
+const probe = document.createElement('i'); probe.style.display = 'none'; document.body.appendChild(probe);
+function readColours(){ for (const k of ['ink','mute','line','spring','muscle','pin','stage','floor']) { probe.style.color = 'var(--' + k + ')'; C[k] = getComputedStyle(probe).color; } }
+
+function draw(){
+ ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
+ // floor + ruler (100 px = 1 m)
+ const gy = sy(0.0);
+ ctx.fillStyle = C.floor; ctx.fillRect(0, gy, W, H - gy);
+ ctx.strokeStyle = C.ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+ const x0 = Math.floor(wx(0) / 50) * 50, x1 = wx(W);
+ ctx.fillStyle = C.mute; ctx.font = '11px "IBM Plex Mono", monospace'; ctx.textAlign = 'center';
+ for (let x = x0; x <= x1; x += 50) {
+  const X = sx(x), major = Math.round(x) % 100 === 0;
+  ctx.strokeStyle = C.mute; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X, gy); ctx.lineTo(X, gy + (major ? 12 : 6)); ctx.stroke();
+  if (Math.round(x) % 500 === 0) ctx.fillText((Math.round((x - startX) / 100) || 0) + ' m', X, gy + 28);
+ }
+ // springs
+ for (let i = 0; i < w.s.length; i++) {
+  const s = w.s[i], A = w.m[s.a], B = w.m[s.b];
+  const isSel = sel && sel.type === 's' && sel.i === i, isHov = hover && hover.type === 's' && hover.i === i;
+  ctx.beginPath(); ctx.moveTo(sx(A.x), sy(A.y)); ctx.lineTo(sx(B.x), sy(B.y));
+  if (s.muscle) {
+   const e = Math.sin(TAU * (w.speed * w.t - s.ph)) * s.am;
+   ctx.strokeStyle = C.muscle; ctx.globalAlpha = 0.55 + 0.45 * (e * 0.5 + 0.5); ctx.lineWidth = 4.0;
+  } else { ctx.strokeStyle = C.spring; ctx.lineWidth = 2.0; }
+  if (isSel || isHov) { ctx.save(); ctx.globalAlpha = 0.25; ctx.lineWidth = 12; ctx.stroke(); ctx.restore(); }
+  ctx.stroke(); ctx.globalAlpha = 1.0;
+ }
+ // rubber band
+ if (drag && drag.kind === 'link') {
+  const A = drag.from != null ? w.m[drag.from] : { x: drag.wx0, y: drag.wy0 };
+  ctx.setLineDash([6,5]); ctx.strokeStyle = C.mute; ctx.lineWidth = 2; ctx.beginPath();
+  ctx.moveTo(sx(A.x), sy(A.y)); ctx.lineTo(drag.X, drag.Y); ctx.stroke(); ctx.setLineDash([]);
+ }
+ // masses
+ for (let i = 0; i < w.m.length; i++) {
+  const m = w.m[i], X = sx(m.x), Y = sy(m.y);
+  const isSel = sel && sel.type === 'm' && sel.i === i, isHov = hover && hover.type === 'm' && hover.i === i;
+  if (isSel || isHov) { ctx.fillStyle = isSel ? C.muscle : C.mute; ctx.globalAlpha = 0.3; ctx.beginPath(); ctx.arc(X, Y, R + 7, 0, TAU); ctx.fill(); ctx.globalAlpha = 1.0; }
+  ctx.fillStyle = m.fixed ? C.pin : C.ink;
+  if (m.fixed) ctx.fillRect(X - R, Y - R, R * 2, R * 2); else { ctx.beginPath(); ctx.arc(X, Y, R, 0, TAU); ctx.fill(); }
+ }
+ if (!w.m.length) { ctx.fillStyle = C.mute; ctx.font = '13px "IBM Plex Sans Condensed", sans-serif'; ctx.textAlign = 'center'; ctx.fillText('Click to place a mass. Drag from a mass to draw a spring.', W / 2, H / 2 - 20); }
+ drawWave();
+ $('dist').textContent = (w.m.length ? (centroidX(w) - startX) / 100 : 0).toFixed(1) + ' m';
+ $('time').textContent = w.t.toFixed(1) + ' s';
+ $('count').textContent = w.m.length + ' masses · ' + w.s.length + ' springs · ' + w.s.filter(s => s.muscle).length + ' muscles';
+}
+function drawWave(){
+ const Wd = wv.width / dpr, Hd = wv.height / dpr, pad = 14, mid = Hd / 2, A = Hd / 2 - pad;
+ wctx.setTransform(dpr,0,0,dpr,0,0); wctx.clearRect(0,0,Wd,Hd);
+ const px = p => pad + p * (Wd - pad * 2);
+ wctx.strokeStyle = C.line; wctx.lineWidth = 1; wctx.beginPath(); wctx.moveTo(pad, mid); wctx.lineTo(Wd - pad, mid); wctx.stroke();
+ // curve: value at phase p is sin(TAU * p) -> a muscle with phase ph sits at its peak when (speed*t - ph) = 0.25
+ wctx.strokeStyle = C.ink; wctx.lineWidth = 2; wctx.beginPath();
+ for (let i = 0; i <= 120; i++) { const p = i / 120; const y = mid - Math.sin(TAU * p) * A; i ? wctx.lineTo(px(p), y) : wctx.moveTo(px(p), y); }
+ wctx.stroke();
+ // each muscle: its current position on the wave = (speed*t - ph) mod 1
+ const cur = ((w.speed * w.t) % 1 + 1) % 1;
+ w.s.forEach((s, i) => {
+  if (!s.muscle) return;
+  const p = ((cur - s.ph) % 1 + 1) % 1, X = px(p), Y = mid - Math.sin(TAU * p) * A * Math.sign(s.am || 1);
+  const isSel = sel && sel.type === 's' && sel.i === i;
+  wctx.fillStyle = C.muscle; wctx.globalAlpha = isSel ? 1.0 : 0.45;
+  wctx.beginPath(); wctx.arc(X, Y, isSel ? 7 : 4, 0, TAU); wctx.fill(); wctx.globalAlpha = 1.0;
+ });
+ wctx.fillStyle = C.mute; wctx.font = '11px "IBM Plex Mono", monospace'; wctx.textAlign = 'left';
+ wctx.fillText('extend', pad, 12); wctx.fillText('contract', pad, Hd - 3);
+}
+
+// ---------- hit testing ----------
+function hit(X, Y){
+ for (let i = w.m.length - 1; i >= 0; i--) { const m = w.m[i]; if (Math.hypot(sx(m.x) - X, sy(m.y) - Y) < R + 7) return { type: 'm', i }; }
+ let best = null, bd = 8;
+ w.s.forEach((s, i) => {
+  const A = w.m[s.a], B = w.m[s.b], ax = sx(A.x), ay = sy(A.y), bx = sx(B.x), by = sy(B.y);
+  const vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy || 1, t = Math.max(0, Math.min(1, ((X - ax) * vx + (Y - ay) * vy) / l2));
+  const d = Math.hypot(ax + vx * t - X, ay + vy * t - Y); if (d < bd) { bd = d; best = { type: 's', i }; }
+ });
+ return best;
+}
+function relink(i){ for (const s of w.s) if (s.a === i || s.b === i) s.L = Math.hypot(w.m[s.b].x - w.m[s.a].x, w.m[s.b].y - w.m[s.a].y); }
+function delMass(i){ w.s = w.s.filter(s => s.a !== i && s.b !== i); w.m.splice(i, 1); for (const s of w.s) { if (s.a > i) s.a--; if (s.b > i) s.b--; } }
+function delSel(){
+ if (!sel) return; pushUndo();
+ if (sel.type === 'm') delMass(sel.i); else w.s.splice(sel.i, 1);
+ sel = null; edited(); renderSel();
+}
+function hasSpring(a, b){ return w.s.some(s => (s.a === a && s.b === b) || (s.a === b && s.b === a)); }
+
+// ---------- pointer ----------
+function pos(e){ const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+cv.addEventListener('pointerdown', e => {
+ cv.setPointerCapture(e.pointerId); const [X, Y] = pos(e), h = hit(X, Y);
+ const t = playing ? 'move' : tool;
+ if (t === 'erase') { if (h) { sel = h; delSel(); } return; }
+ if (t === 'move') {
+  if (h && h.type === 'm') { if (!playing) pushUndo(); drag = { kind: 'move', i: h.i, X, Y }; sel = h; renderSel(); }
+  else if (h) { sel = h; renderSel(); }
+  return;
+ }
+ // build
+ if (h && h.type === 's') { sel = h; renderSel(); return; }
+ drag = { kind: 'link', from: h ? h.i : null, wx0: wx(X), wy0: Math.max(0.0, wy(Y)), X, Y, X0: X, Y0: Y };
+});
+cv.addEventListener('pointermove', e => {
+ const [X, Y] = pos(e);
+ if (!drag) { hover = hit(X, Y); cv.style.cursor = hover ? 'pointer' : (tool === 'build' && !playing ? 'crosshair' : 'default'); return; }
+ drag.X = X; drag.Y = Y;
+ if (drag.kind === 'move' && !playing) { const m = w.m[drag.i]; m.x = m.px = wx(X); m.y = m.py = Math.max(0.0, wy(Y)); relink(drag.i); edited(); }
+});
+function endDrag(e){
+ if (!drag) return; const d = drag; drag = null;
+ if (d.kind !== 'link') return;
+ const [X, Y] = pos(e), moved = Math.hypot(X - d.X0, Y - d.Y0) > 10, h = hit(X, Y);
+ if (!moved) {
+  if (d.from != null) { sel = { type: 'm', i: d.from }; renderSel(); return; }
+  pushUndo(); addMass(w, d.wx0, d.wy0); sel = { type: 'm', i: w.m.length - 1 }; edited(); renderSel(); return;
+ }
+ pushUndo();
+ let a = d.from; if (a == null) { addMass(w, d.wx0, d.wy0); a = w.m.length - 1; }
+ let b = h && h.type === 'm' ? h.i : null;
+ if (b == null) { addMass(w, wx(X), Math.max(0.0, wy(Y))); b = w.m.length - 1; }
+ if (a !== b && !hasSpring(a, b)) { addSpring(w, a, b); sel = { type: 's', i: w.s.length - 1 }; }
+ edited(); renderSel();
+}
+cv.addEventListener('pointerup', endDrag);
+cv.addEventListener('pointercancel', () => { drag = null; });
+cv.addEventListener('pointerleave', () => { hover = null; });
+
+// wave strip: drag to set the selected muscle's phase
+let waveDrag = false;
+function setPhaseFrom(e){
+ if (!sel || sel.type !== 's' || !w.s[sel.i].muscle) return;
+ const r = wv.getBoundingClientRect(), p = Math.max(0, Math.min(1, (e.clientX - r.left - 14) / (r.width - 28)));
+ const cur = ((w.speed * w.t) % 1 + 1) % 1; w.s[sel.i].ph = ((cur - p) % 1 + 1) % 1; renderSel(true);
+}
+wv.addEventListener('pointerdown', e => { if (sel && sel.type === 's' && w.s[sel.i].muscle) { pushUndo(); waveDrag = true; wv.setPointerCapture(e.pointerId); setPhaseFrom(e); } });
+wv.addEventListener('pointermove', e => { if (waveDrag) setPhaseFrom(e); });
+wv.addEventListener('pointerup', () => { waveDrag = false; });
+
+// ---------- selection panel ----------
+function renderSel(valuesOnly){
+ const box = $('sel');
+ if (!sel || (sel.type === 'm' && !w.m[sel.i]) || (sel.type === 's' && !w.s[sel.i])) { sel = null; box.innerHTML = '<p class="empty">Click a mass or a spring to edit it.</p>'; return; }
+ if (sel.type === 'm') {
+  const m = w.m[sel.i];
+  box.innerHTML = `<p class="small" style="margin-top:0">Mass ${sel.i + 1}</p>
+   <div class="btns"><button id="pin" class="${m.fixed ? 'on' : ''}">${m.fixed ? 'Pinned' : 'Pin in place'}</button><button id="delS">Delete mass</button></div>`;
+  $('pin').onclick = () => { pushUndo(); m.fixed = !m.fixed; edited(); renderSel(); };
+  $('delS').onclick = delSel; return;
+ }
+ const s = w.s[sel.i];
+ if (valuesOnly && $('phS')) { $('phS').value = s.ph; $('phO').textContent = s.ph.toFixed(2); return; }
+ box.innerHTML = `<p class="small" style="margin-top:0">Spring ${sel.i + 1} · rest length ${(s.L / 100).toFixed(2)} m</p>
+  <div class="btns"><button id="mus" class="${s.muscle ? 'on' : ''}">${s.muscle ? 'Muscle on' : 'Make muscle'}</button><button id="delS">Delete spring</button></div>
+  ${s.muscle ? `<div class="row"><label for="phS">Phase</label><input id="phS" type="range" min="0" max="1" step="0.005" value="${s.ph}"><output id="phO">${s.ph.toFixed(2)}</output></div>
+  <div class="row"><label for="amS">Strength</label><input id="amS" type="range" min="-1" max="1" step="0.05" value="${s.am}"><output id="amO">${s.am.toFixed(2)}</output></div>
+  <p class="small">Negative strength flips the muscle: it contracts when the wave says extend.</p>` : '<p class="small">A muscle stretches and shrinks its rest length on the wave.</p>'}`;
+ $('mus').onclick = () => { pushUndo(); s.muscle = !s.muscle; edited(); renderSel(); };
+ $('delS').onclick = delSel;
+ if (s.muscle) {
+  $('phS').addEventListener('pointerdown', pushUndo, { once: true });
+  $('phS').oninput = e => { s.ph = +e.target.value; $('phO').textContent = s.ph.toFixed(2); };
+  $('amS').addEventListener('pointerdown', pushUndo, { once: true });
+  $('amS').oninput = e => { s.am = +e.target.value; $('amO').textContent = s.am.toFixed(2); };
+ }
+}
+
+// ---------- world sliders ----------
+const SL = { speed: v => v.toFixed(2) + '×', amp: v => Math.round(v * 100) + '%', g: v => v.toFixed(0), fr: v => v.toFixed(2), k: v => v.toFixed(0), sd: v => v.toFixed(0) };
+function syncSliders(){ for (const k in SL) { $(k).value = w[k]; $(k + 'O').textContent = SL[k](w[k]); } }
+for (const k in SL) $(k).addEventListener('input', e => { w[k] = +e.target.value; $(k + 'O').textContent = SL[k](w[k]); });
+
+// ---------- controls ----------
+function setPlaying(p){
+ if (p && !snap) { snap = ser(); startX = w.m.length ? centroidX(w) : 0.0; }
+ playing = p; $('play').textContent = p ? 'Pause' : 'Play'; last = performance.now(); acc = 0.0; updateHint();
+}
+$('play').onclick = () => setPlaying(!playing);
+$('reset').onclick = () => { if (snap) { const s = snap; load(s); snap = null; } w.t = 0.0; setPlaying(false); camX = startX = w.m.length ? centroidX(w) : 0.0; };
+function setTool(t){ tool = t; document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t)); updateHint(); }
+document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+$('undo').onclick = () => { if (!undoStack.length) return; const t = w.t; load(undoStack.pop()); w.t = t; snap = playing ? snap : null; };
+$('preset').onchange = e => { preset(e.target.value); setPlaying(e.target.value !== 'blank'); if (e.target.value === 'blank') setTool('build'); };
+$('follow').onclick = () => { follow = !follow; $('follow').classList.toggle('on', follow); };
+$('exp').onclick = () => { $('io').value = ser(); $('ioMsg').textContent = 'This is the current model. Copy it to keep it.'; };
+$('copy').onclick = () => { $('io').value = $('io').value || ser(); navigator.clipboard.writeText($('io').value).then(() => $('ioMsg').textContent = 'Copied.', () => { $('io').select(); $('ioMsg').textContent = 'Copy was blocked. The text is selected; press Ctrl+C.'; }); };
+$('imp').onclick = () => { try { pushUndo(); load($('io').value); snap = null; w.t = 0.0; camX = startX = w.m.length ? centroidX(w) : 0.0; $('ioMsg').textContent = 'Loaded.'; } catch (err) { undoStack.pop(); $('ioMsg').textContent = 'That text is not a valid model.'; } };
+function updateHint(){
+ $('hint').textContent = playing ? 'Playing: drag a mass to grab it.' :
+  tool === 'build' ? 'Click to place a mass. Drag from a mass to draw a spring.' :
+  tool === 'move' ? 'Drag a mass to reshape. Rest lengths follow.' : 'Click a mass or spring to delete it.';
+}
+document.addEventListener('keydown', e => {
+ if (e.target.closest('input,textarea,select')) return;
+ if (e.code === 'Space') { e.preventDefault(); setPlaying(!playing); }
+ else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); $('undo').click(); }
+ else if (e.key === '1') setTool('build'); else if (e.key === '2') setTool('move'); else if (e.key === '3') setTool('erase');
+ else if (e.key === 'Delete' || e.key === 'Backspace') delSel();
+ else if (e.key.toLowerCase() === 'm' && sel && sel.type === 's') $('mus').click();
+ else if (e.key.toLowerCase() === 'f' && sel && sel.type === 'm') $('pin').click();
+});
+
+// ---------- loop ----------
+const DT = 1.0 / 240.0;
+function frame(now){
+ if (playing) {
+  acc += Math.min(0.05, (now - last) / 1000); last = now;
+  let n = 0;
+  while (acc >= DT && n < 14) {
+   step(w, DT); acc -= DT; n++;
+   if (drag && drag.kind === 'move') { const m = w.m[drag.i]; if (m) { m.x = m.px = wx(drag.X); m.y = m.py = Math.max(0.0, wy(drag.Y)); } }
+  }
+  if (w.m.some(m => !isFinite(m.x) || !isFinite(m.y))) { $('reset').click(); $('hint').textContent = 'It blew apart. Reset to the built pose. Try less stiffness or more damping.'; }
+  if (follow && w.m.length) camX += (centroidX(w) - camX) * 0.08;
+ }
+ draw(); requestAnimationFrame(frame);
+}
+const ro = new ResizeObserver(() => { resize(); }); ro.observe(stage); ro.observe($('wavebox'));
+const mq = matchMedia('(prefers-color-scheme: dark)'); mq.addEventListener('change', readColours);
+new MutationObserver(readColours).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+readColours(); resize(); preset('walker'); setPlaying(true); updateHint(); requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
