@@ -255,7 +255,7 @@ const SEG = 3, LEN = 0.0225;
 const SHIP = [ // local: +Z is the nose, +X is starboard; [x0,z0, x1,z1] per segment
   [0.0, 1.0, -0.62, -0.7],
   [0.0, 1.0, 0.62, -0.7],
-  [-0.45, -0.3, 0.45, -0.3],
+  [-0.474, -0.3, 0.474, -0.3],
 ];
 // native 1px GL lines: the thinnest stroke that draws reliably, so dense parts of the flock don't blow out to solid white
 const boidGeo = new THREE.BufferGeometry();
@@ -267,9 +267,9 @@ const boidLines = new THREE.LineSegments(boidGeo, boidMat);
 boidLines.frustumCulled = false;
 layout.add(boidLines);
 
-// solid black fill inside each ship (nose and the two rear corners), pushed back slightly in depth so
+// solid black fill inside the closed triangle of each ship (nose to crossbar), pushed back slightly in depth so
 // its own outline always wins but ships behind it are hidden: overlaps stop stacking up into white
-const FILL = [[0.0, 1.0], [-0.62, -0.7], [0.62, -0.7]];
+const FILL = [[0.0, 1.0], [-0.474, -0.3], [0.474, -0.3]]; // the closed part of the A only: nose down to the crossbar
 const fillGeo = new THREE.BufferGeometry();
 const fillPos = new THREE.BufferAttribute(new Float32Array(MAXN * 9), 3).setUsage(THREE.DynamicDrawUsage);
 fillGeo.setAttribute('position', fillPos);
@@ -294,7 +294,7 @@ layout.add(shadows);
 
 // rocks: a jittered icosahedron drawn as edges, with a depth-only body so it hides boids behind it
 const rockMat = new LineMaterial({ color: 0xffffff, linewidth: LINE_PX });
-const occMat = new THREE.MeshBasicMaterial({ colorWrite: false });
+const occMat = new THREE.MeshBasicMaterial({ color: 0x000000, polygonOffset: true, polygonOffsetFactor: 1.0, polygonOffsetUnits: 1.0 }); // solid black body, pushed back so the outline wins
 function makeRockGeo() {
   const ico = new THREE.IcosahedronGeometry(1.0, 0), pos = ico.attributes.position, jit = new Map(), v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
