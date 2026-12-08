@@ -63,6 +63,7 @@ body.hideui #showui{display:block}
     <button id="reset" aria-label="Reset the flock and clear the rocks">Reset</button>
     <button id="move">Move</button>
     <button id="hide">Hide</button>
+    <button id="look" aria-label="Soft or hard look">Soft</button>
     <button id="exit">Exit</button>
   </div>
 </div>
@@ -478,11 +479,22 @@ const PALETTES = [
 let pal = 0;
 const lineCol = new THREE.Color(0xffffff);
 const HUES = Array.from({ length: 16 }, (_, i) => new THREE.Color().setHSL(i / 16.0, 0.85, 0.65));
+// Soft look (AR only): see-through fills and warm off-white lines, so the graphics sit in the camera image
+// instead of punching hard black-and-white holes in it. The page preview always stays pure black and white.
+let softLook = true;
+const SOFT_TINT = new THREE.Color(0xdcd6cb), NO_TINT = new THREE.Color(0xffffff), SOFT_FILL = 0.55;
+const _lc = new THREE.Color();
 function applyPalette() {
   lineCol.setHex(PALETTES[pal].c);
-  rockMat.color.copy(lineCol);
-  debMat.color.copy(lineCol);
-  ptrSphere.material.color.copy(lineCol); ptrRing.material.color.copy(lineCol); reticle.material.color.copy(lineCol);
+  const soft = softLook && !!session;
+  const tint = soft ? SOFT_TINT : NO_TINT;
+  _lc.copy(lineCol).multiply(tint);
+  boidMat.color.copy(tint); // ships carry their palette in vertex colours, so the tint just multiplies them
+  rockMat.color.copy(_lc); debMat.color.copy(_lc);
+  ptrSphere.material.color.copy(_lc); ptrRing.material.color.copy(_lc); reticle.material.color.copy(_lc);
+  for (const m of [fillMat, occMat, debFill.material]) {
+    m.transparent = soft; m.opacity = soft ? SOFT_FILL : 1.0; m.needsUpdate = true;
+  }
   document.documentElement.style.setProperty('--fg', '#' + lineCol.getHexString());
 }
 
@@ -777,6 +789,7 @@ async function startAR() {
   });
   session.addEventListener('selectend', (e) => { touches.delete(e.inputSource); });
   session.addEventListener('end', () => {
+    setTimeout(applyPalette, 0); // session is cleared below; switch back to the hard preview look
     renderer.setAnimationLoop(null);
     if (hitSource) hitSource.cancel();
     hitSource = null; session = null; touches.clear(); rockTaps.length = 0; ptr.on = false;
@@ -784,6 +797,7 @@ async function startAR() {
     root.position.set(0.0, 0.0, 0.0); root.quaternion.identity(); root.visible = true; desk.visible = true;
     lastPT = 0.0; previewLoop();
   });
+  applyPalette();
   renderer.setAnimationLoop(xrFrame);
 }
 
@@ -844,6 +858,7 @@ $('#pReset').addEventListener('click', resetAll);
 $('#move').addEventListener('click', () => { placing = true; root.visible = false; touches.clear(); rockTaps.length = 0; ptr.on = false; hint('Sweep slowly over the desk'); });
 $('#hide').addEventListener('click', () => document.body.classList.add('hideui'));
 $('#showui').addEventListener('click', () => document.body.classList.remove('hideui'));
+$('#look').addEventListener('click', () => { softLook = !softLook; $('#look').textContent = softLook ? 'Soft' : 'Hard'; applyPalette(); });
 $('#exit').addEventListener('click', () => { if (session) session.end(); });
 $('#startAR').addEventListener('click', startAR);
 
