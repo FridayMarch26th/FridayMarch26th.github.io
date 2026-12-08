@@ -14,6 +14,7 @@ p{margin:4px 0 12px;color:var(--dim);font-size:14px}
 #preview{display:block;width:100%;aspect-ratio:1/1;border:1px solid #333;touch-action:none;background:#000}
 button{font:inherit;font-size:14px;min-height:44px;padding:0 12px;border-radius:0;border:1px solid #fff;background:#000;color:var(--fg);cursor:pointer;letter-spacing:.05em}
 button:disabled{opacity:.4}
+button.on{background:var(--fg) !important;color:#000}
 .row{display:flex;gap:6px;margin-top:8px}
 .row button{flex:1}
 #startAR{width:100%;margin:12px 0 4px;background:#fff;color:#000;font-weight:700}
@@ -25,7 +26,7 @@ body.inxr #ui{display:block}
 #hint{position:absolute;left:12px;right:12px;top:calc(48px + env(safe-area-inset-top));text-align:center;font-size:15px;text-shadow:0 1px 3px #000}
 #cross{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 3px #000;display:none}
 body.aim #cross{display:block}
-#dock{position:absolute;left:0;right:0;bottom:0;padding:8px 8px calc(8px + env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(5,1fr);gap:6px;background:rgba(0,0,0,.5);pointer-events:auto}
+#dock{position:absolute;left:0;right:0;bottom:0;padding:8px 8px calc(8px + env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(6,1fr);gap:6px;background:rgba(0,0,0,.5);pointer-events:auto}
 #dock button{padding:0 2px;font-size:13px;background:rgba(0,0,0,.75)}
 #showui{position:absolute;right:8px;top:calc(8px + env(safe-area-inset-top));min-width:44px;opacity:.35;display:none;pointer-events:auto}
 body.hideui #ui .top,body.hideui #dock,body.hideui #hint{display:none}
@@ -37,7 +38,11 @@ body.hideui #showui{display:block}
   <h1>BOIDS AR</h1>
   <p>Reynolds flocking in vector line art, in a box above your desk. Attract pulls the flock, Predator scatters it, Rocks: tap to drop an asteroid, tap one to blow it away.</p>
   <canvas id="preview" width="640" height="640"></canvas>
-  <div class="row"><button id="pBrush">Attract</button><button id="pFlat">3D</button><button id="pReset">Reset</button></div>
+  <p id="pHint" aria-live="polite">Drag on the view to attract the flock.</p>
+  <div class="row"><button id="pBrush" aria-label="Brush: attract or predator">Attract</button><button id="pFlat">3D</button><button id="pReset" aria-label="Reset the flock and clear the rocks">Reset</button></div>
+  <div class="row"><button id="pCount" aria-label="Number of boids">300</button><button id="pColor">White</button></div>
+  <div class="row"><button id="pClearRocks">Clear rocks</button><button id="pRockBrush" aria-pressed="false" aria-label="Place rocks">Place rocks</button></div>
+  <p>Mode, Size, Move, Hide and Exit are on the dock along the bottom once you're in AR.</p>
   <button id="startAR" disabled>Checking AR…</button>
   <div id="status"></div>
 </main>
@@ -49,7 +54,8 @@ body.hideui #showui{display:block}
   <button id="showui" aria-label="Show controls">UI</button>
   <div id="dock">
     <button id="mode" aria-label="Interaction mode">Touch</button>
-    <button id="brush" aria-label="Attract, scatter or rocks">Attract</button>
+    <button id="brush" aria-label="Attract or scatter">Attract</button>
+    <button id="rocksBtn" aria-pressed="false" aria-label="Place rocks">Rocks</button>
     <button id="flat" aria-label="3D flock or flat layer">3D</button>
     <button id="count" aria-label="Number of boids">300</button>
     <button id="size" aria-label="Size on the desk">Size M</button>
@@ -87,7 +93,7 @@ const P = {
 };
 const COUNTS = [300, 600, 1200];
 let countIx = 0, flat = false;
-const BRUSHES = ['attract', 'predator', 'rocks'], BRUSH_LABEL = { attract: 'Attract', predator: 'Predator', rocks: 'Rocks' };
+const BRUSHES = ['attract', 'predator'], BRUSH_LABEL = { attract: 'Attract', predator: 'Predator', rocks: 'Rocks' };
 let brush = 'attract';
 const MAXN = COUNTS[COUNTS.length - 1];
 
@@ -245,21 +251,32 @@ layout.scale.setScalar(SIZES[sizeIx].s);
 const LINE_PX = 1.6;
 
 // boids: Asteroids ship outlines (two sides and the rear bar), 3 segments each, all in one fat-line buffer
-const SEG = 3, LEN = 0.045;
+const SEG = 3, LEN = 0.0225;
 const SHIP = [ // local: +Z is the nose, +X is starboard; [x0,z0, x1,z1] per segment
   [0.0, 1.0, -0.62, -0.7],
   [0.0, 1.0, 0.62, -0.7],
   [-0.45, -0.3, 0.45, -0.3],
 ];
-const boidGeo = new LineSegmentsGeometry();
-boidGeo.setPositions(new Float32Array(MAXN * SEG * 6));
-boidGeo.setColors(new Float32Array(MAXN * SEG * 6).fill(1.0));
-const boidPos = boidGeo.attributes.instanceStart.data, boidCol = boidGeo.attributes.instanceColorStart.data;
-boidPos.setUsage(THREE.DynamicDrawUsage); boidCol.setUsage(THREE.DynamicDrawUsage);
-const boidMat = new LineMaterial({ color: 0xffffff, linewidth: LINE_PX, vertexColors: true });
-const boidLines = new LineSegments2(boidGeo, boidMat);
+// native 1px GL lines: the thinnest stroke that draws reliably, so dense parts of the flock don't blow out to solid white
+const boidGeo = new THREE.BufferGeometry();
+const boidPos = new THREE.BufferAttribute(new Float32Array(MAXN * SEG * 6), 3).setUsage(THREE.DynamicDrawUsage);
+const boidCol = new THREE.BufferAttribute(new Float32Array(MAXN * SEG * 6).fill(1.0), 3).setUsage(THREE.DynamicDrawUsage);
+boidGeo.setAttribute('position', boidPos); boidGeo.setAttribute('color', boidCol);
+const boidMat = new THREE.LineBasicMaterial({ color: 0xffffff, vertexColors: true });
+const boidLines = new THREE.LineSegments(boidGeo, boidMat);
 boidLines.frustumCulled = false;
 layout.add(boidLines);
+
+// solid black fill inside each ship (nose and the two rear corners), pushed back slightly in depth so
+// its own outline always wins but ships behind it are hidden: overlaps stop stacking up into white
+const FILL = [[0.0, 1.0], [-0.62, -0.7], [0.62, -0.7]];
+const fillGeo = new THREE.BufferGeometry();
+const fillPos = new THREE.BufferAttribute(new Float32Array(MAXN * 9), 3).setUsage(THREE.DynamicDrawUsage);
+fillGeo.setAttribute('position', fillPos);
+const fillMat = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.0, polygonOffsetUnits: 1.0 });
+const fillMesh = new THREE.Mesh(fillGeo, fillMat);
+fillMesh.frustumCulled = false; fillMesh.renderOrder = -1;
+layout.add(fillMesh);
 
 // soft contact shadow on the desk under each boid (instance colour .r is its opacity): keeps height readable in AR
 const shC = document.createElement('canvas'); shC.width = 64; shC.height = 64;
@@ -287,10 +304,46 @@ function makeRockGeo() {
     v.multiplyScalar(jit.get(key)); pos.setXYZ(i, v.x, v.y, v.z);
   }
   ico.computeVertexNormals();
-  const edges = new THREE.EdgesGeometry(ico, 1.0);
-  const lg = new LineSegmentsGeometry(); lg.setPositions(edges.attributes.position.array);
-  edges.dispose();
-  return { body: ico, lines: lg };
+  // topology for silhouette outlines: shared vertices, per-face outward normal and centroid, and each edge's two faces
+  const verts = [], vix = new Map(), faces = [], edgeMap = new Map();
+  const idx = (i) => {
+    v.fromBufferAttribute(pos, i);
+    const key = v.x.toFixed(4) + ',' + v.y.toFixed(4) + ',' + v.z.toFixed(4);
+    if (!vix.has(key)) { vix.set(key, verts.length); verts.push(v.clone()); }
+    return vix.get(key);
+  };
+  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+  for (let f = 0; f < pos.count / 3; f++) {
+    const a = idx(f * 3), b = idx(f * 3 + 1), c = idx(f * 3 + 2);
+    const cen = verts[a].clone().add(verts[b]).add(verts[c]).multiplyScalar(1.0 / 3.0);
+    const nrm = e1.subVectors(verts[b], verts[a]).cross(e2.subVectors(verts[c], verts[a])).normalize().clone();
+    if (nrm.dot(cen) < 0.0) nrm.negate();
+    faces.push({ cen, nrm });
+    for (const [p, q] of [[a, b], [b, c], [c, a]]) {
+      const key = p < q ? p + '_' + q : q + '_' + p;
+      if (edgeMap.has(key)) edgeMap.get(key).f2 = f; else edgeMap.set(key, { a: p, b: q, f1: f, f2: -1 });
+    }
+  }
+  const edges = [...edgeMap.values()];
+  const lg = new LineSegmentsGeometry(); lg.setPositions(new Float32Array(edges.length * 6));
+  lg.attributes.instanceStart.data.setUsage(THREE.DynamicDrawUsage);
+  return { body: ico, lines: lg, verts, faces, edges, front: new Uint8Array(faces.length) };
+}
+// silhouette: edges where a face turned towards the viewer meets one turned away
+const camLocal = new THREE.Vector3(), camWorld = new THREE.Vector3(0.0, 1.0, 1.0), tmpV = new THREE.Vector3();
+function updateOutline(rock) {
+  const g = rock.geo, lines = rock.lines;
+  camLocal.copy(camWorld); rock.obj.worldToLocal(camLocal);
+  for (let f = 0; f < g.faces.length; f++) g.front[f] = tmpV.subVectors(camLocal, g.faces[f].cen).dot(g.faces[f].nrm) > 0.0 ? 1 : 0;
+  const buf = g.lines.attributes.instanceStart.data, P_ = buf.array;
+  let m = 0;
+  for (const e of g.edges) {
+    if (e.f2 < 0 || g.front[e.f1] === g.front[e.f2]) continue;
+    const a = g.verts[e.a], b = g.verts[e.b], o = m * 6;
+    P_[o] = a.x; P_[o + 1] = a.y; P_[o + 2] = a.z; P_[o + 3] = b.x; P_[o + 4] = b.y; P_[o + 5] = b.z;
+    m++;
+  }
+  g.lines.instanceCount = m; buf.needsUpdate = true;
 }
 function addRock(x, y, z) {
   if (rocks.length >= MAX_ROCKS) return false;
@@ -302,7 +355,7 @@ function addRock(x, y, z) {
   obj.add(body, lines);
   obj.rotation.set(Math.random() * 6.0, Math.random() * 6.0, Math.random() * 6.0);
   const y3 = Math.min(YMAX - r * 0.5, Math.max(YMIN + r * 0.5, y));
-  const rock = { x: Math.min(0.85, Math.max(-0.85, x)), y3, y: flat ? FLATY : y3, z: Math.min(0.85, Math.max(-0.85, z)), r, obj,
+  const rock = { x: Math.min(0.85, Math.max(-0.85, x)), y3, y: flat ? FLATY : y3, z: Math.min(0.85, Math.max(-0.85, z)), r, obj, geo: g, lines,
     spin: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize(), rate: 0.15 + Math.random() * 0.35, pop: 0.0 };
   obj.scale.setScalar(0.001);
   layout.add(obj); rocks.push(rock);
@@ -315,46 +368,87 @@ function removeRock(i) {
   rocks.splice(i, 1);
   spawnDebris(r);
 }
-function clearRocks() { while (rocks.length) { const r = rocks.pop(); layout.remove(r.obj); r.obj.children.forEach((c) => c.geometry.dispose()); } }
+function clearRocks() { while (rocks.length) { const r = rocks.pop(); layout.remove(r.obj); r.obj.children.forEach((c) => c.geometry.dispose()); spawnDebris(r); } }
 
-// debris: when a rock goes, a burst of short line fragments flies out and fades, as in the arcade game
-const DEB_MAX = 400;
-const debGeo = new LineSegmentsGeometry();
-debGeo.setPositions(new Float32Array(DEB_MAX * 6));
-debGeo.setColors(new Float32Array(DEB_MAX * 6));
-const debPos = debGeo.attributes.instanceStart.data, debCol = debGeo.attributes.instanceColorStart.data;
-debPos.setUsage(THREE.DynamicDrawUsage); debCol.setUsage(THREE.DynamicDrawUsage);
-const debLines = new LineSegments2(debGeo, new LineMaterial({ color: 0xffffff, linewidth: LINE_PX, vertexColors: true }));
+// debris: when a rock goes it breaks into small flat shards, black-filled with an outline like the ships.
+// They don't spin: each one stays turned to face the viewer, bursts out very fast, eases into a slow drift and shrinks away.
+const DEB_MAX = 600, DEB_V = 5, DEB_TAU = 0.07; // burst time constant, s // up to 5 corners per shard
+const debFillGeo = new THREE.BufferGeometry();
+const debFillPos = new THREE.BufferAttribute(new Float32Array(DEB_MAX * (DEB_V - 2) * 9), 3).setUsage(THREE.DynamicDrawUsage);
+debFillGeo.setAttribute('position', debFillPos);
+const debFill = new THREE.Mesh(debFillGeo, new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.0, polygonOffsetUnits: 1.0 }));
+debFill.frustumCulled = false; debFill.renderOrder = -1; layout.add(debFill);
+// outlines in native 1px lines, the same weight as the ships
+const debLineGeo = new THREE.BufferGeometry();
+const debLinePos = new THREE.BufferAttribute(new Float32Array(DEB_MAX * DEB_V * 6), 3).setUsage(THREE.DynamicDrawUsage);
+debLineGeo.setAttribute('position', debLinePos);
+const debMat = new THREE.LineBasicMaterial({ color: 0xffffff });
+const debLines = new THREE.LineSegments(debLineGeo, debMat);
 debLines.frustumCulled = false; layout.add(debLines);
-const debris = []; // { p:[x,y,z], v:[x,y,z], a:[x,y,z] half-extent, life }
+const debris = []; // { p, v, shape: [[u,v]...], life }
 function spawnDebris(r) {
-  for (let k = 0; k < 24 && debris.length < DEB_MAX; k++) {
+  const k0 = 10 + Math.round(r.r * 40.0);
+  for (let k = 0; k < k0 && debris.length < DEB_MAX; k++) {
     const d = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
-    const a = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(r.r * (0.15 + Math.random() * 0.25));
-    const sp = 0.25 + Math.random() * 0.5;
-    debris.push({ p: [r.x + d.x * r.r * 0.6, r.y + d.y * r.r * 0.6, r.z + d.z * r.r * 0.6], v: [d.x * sp, d.y * sp, d.z * sp], a: [a.x, a.y, a.z], life: 1.0 });
+    const burst = 0.12 + Math.random() * 0.22, drift = 0.03 + Math.random() * 0.06, sz = r.r * (0.14 + Math.random() * 0.16);
+    // an irregular 3-5 sided polygon: corners at jittered angles and radii
+    const nv = 3 + ((Math.random() * 3.0) | 0), a0 = Math.random() * Math.PI * 2.0, shape = [];
+    for (let j = 0; j < nv; j++) {
+      const a = a0 + (j + (Math.random() - 0.5) * 0.5) / nv * Math.PI * 2.0, rr = sz * (0.55 + Math.random() * 0.45);
+      shape.push([Math.cos(a) * rr, Math.sin(a) * rr]);
+    }
+    const o = new THREE.Vector3(r.x + d.x * r.r * 0.5, r.y + d.y * r.r * 0.5, r.z + d.z * r.r * 0.5);
+    debris.push({ o, p: o.clone(), dir: d, burst, drift, age: 0.0, shape, life: 1.4 + Math.random() * 0.8 });
   }
 }
+const _camL = new THREE.Vector3(), _toC = new THREE.Vector3(), _bx = new THREE.Vector3(), _by = new THREE.Vector3(), _wup = new THREE.Vector3(0.0, 1.0, 0.0);
 function updateDebris(dt) {
-  const P_ = debPos.array, C = debCol.array;
-  let m = 0;
-  for (let i = debris.length - 1; i >= 0; i--) { const d = debris[i]; d.life -= dt * 1.1; if (d.life <= 0.0) debris.splice(i, 1); }
+  for (let i = debris.length - 1; i >= 0; i--) { debris[i].life -= dt; if (debris[i].life <= 0.0) debris.splice(i, 1); }
+  _camL.copy(camWorld); layout.worldToLocal(_camL);
+  const F = debFillPos.array, L = debLinePos.array;
+  let nf = 0, nl = 0;
   for (const d of debris) {
-    d.p[0] += d.v[0] * dt; d.p[1] += d.v[1] * dt; d.p[2] += d.v[2] * dt;
-    d.v[0] *= 0.97; d.v[1] *= 0.97; d.v[2] *= 0.97;
-    const o = m * 6;
-    P_[o] = d.p[0] - d.a[0]; P_[o + 1] = d.p[1] - d.a[1]; P_[o + 2] = d.p[2] - d.a[2];
-    P_[o + 3] = d.p[0] + d.a[0]; P_[o + 4] = d.p[1] + d.a[1]; P_[o + 5] = d.p[2] + d.a[2];
-    const b = d.life;
-    C[o] = C[o + 3] = lineCol.r * b; C[o + 1] = C[o + 4] = lineCol.g * b; C[o + 2] = C[o + 5] = lineCol.b * b;
-    m++;
+    // strong ease-out: almost all of the burst distance is covered in the first ~0.2 s, then a slow coasting drift carries on
+    d.age += dt;
+    d.p.copy(d.o).addScaledVector(d.dir, d.burst * (1.0 - Math.exp(-d.age / DEB_TAU)) + d.drift * d.age);
+    const k = Math.min(1.0, d.life / 0.6); // full size, then shrink away over the last 0.6 s
+    // billboard axes facing the viewer
+    _toC.subVectors(_camL, d.p).normalize();
+    _bx.crossVectors(_wup, _toC); if (_bx.lengthSq() < 1e-6) _bx.set(1.0, 0.0, 0.0); _bx.normalize();
+    _by.crossVectors(_toC, _bx);
+    const sh = d.shape, nv = sh.length, cx = [], cy = [], cz = [];
+    for (let j = 0; j < nv; j++) {
+      const u = sh[j][0] * k, v = sh[j][1] * k;
+      cx.push(d.p.x + _bx.x * u + _by.x * v); cy.push(d.p.y + _bx.y * u + _by.y * v); cz.push(d.p.z + _bx.z * u + _by.z * v);
+    }
+    for (let j = 1; j < nv - 1; j++) { // fan fill
+      for (const t of [0, j, j + 1]) { F[nf++] = cx[t]; F[nf++] = cy[t]; F[nf++] = cz[t]; }
+    }
+    for (let j = 0; j < nv; j++) { // outline
+      const t = (j + 1) % nv;
+      L[nl++] = cx[j]; L[nl++] = cy[j]; L[nl++] = cz[j]; L[nl++] = cx[t]; L[nl++] = cy[t]; L[nl++] = cz[t];
+    }
   }
-  debGeo.instanceCount = m; debLines.visible = m > 0;
-  debPos.needsUpdate = true; debCol.needsUpdate = true;
+  debFillGeo.setDrawRange(0, nf / 3); debFillPos.needsUpdate = true;
+  debLineGeo.setDrawRange(0, nl / 3); debLinePos.needsUpdate = true;
+  debFill.visible = debLines.visible = debris.length > 0;
 }
 
 // pointer marker: a faint line sphere at the effect radius, plus a ring on the desk below it
-const ptrSphere = new THREE.Mesh(new THREE.SphereGeometry(1.0, 16, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.25, depthWrite: false }));
+// the sphere is drawn as its silhouette only: a circle in the rocks' line weight, turned to face the viewer every frame
+const ptrSphere = new THREE.Group();
+{
+  const SEGS = 48, pts = new Float32Array(SEGS * 6);
+  for (let k = 0; k < SEGS; k++) {
+    const a0 = k / SEGS * Math.PI * 2.0, a1 = (k + 1) / SEGS * Math.PI * 2.0, o = k * 6;
+    pts[o] = Math.cos(a0); pts[o + 1] = Math.sin(a0); pts[o + 2] = 0.0;
+    pts[o + 3] = Math.cos(a1); pts[o + 4] = Math.sin(a1); pts[o + 5] = 0.0;
+  }
+  const g = new LineSegmentsGeometry(); g.setPositions(pts);
+  const l = new LineSegments2(g, new LineMaterial({ color: 0xffffff, linewidth: LINE_PX, transparent: true, opacity: 0.8 }));
+  l.frustumCulled = false; ptrSphere.add(l);
+  ptrSphere.material = l.material;
+}
 const ptrRing = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.0, 40).rotateX(-Math.PI * 0.5), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthWrite: false }));
 ptrSphere.visible = ptrRing.visible = false;
 layout.add(ptrSphere, ptrRing);
@@ -379,8 +473,6 @@ reticle.matrixAutoUpdate = false; reticle.visible = false; scene.add(reticle);
 // line colours
 const PALETTES = [
   { label: 'White', c: 0xffffff },
-  { label: 'Phosphor', c: 0x6dff8a },
-  { label: 'Amber', c: 0xffb000 },
   { label: 'Heading', c: 0xffffff, heading: true },
 ];
 let pal = 0;
@@ -389,6 +481,7 @@ const HUES = Array.from({ length: 16 }, (_, i) => new THREE.Color().setHSL(i / 1
 function applyPalette() {
   lineCol.setHex(PALETTES[pal].c);
   rockMat.color.copy(lineCol);
+  debMat.color.copy(lineCol);
   ptrSphere.material.color.copy(lineCol); ptrRing.material.color.copy(lineCol); reticle.material.color.copy(lineCol);
   document.documentElement.style.setProperty('--fg', '#' + lineCol.getHexString());
 }
@@ -416,12 +509,22 @@ function updateInstances(dt) {
       Pp[o + 5] = Z[i] + (rz * sg[2] + fz * sg[3]) * LEN;
       C[o] = C[o + 3] = col.r; C[o + 1] = C[o + 4] = col.g; C[o + 2] = C[o + 5] = col.b;
     }
+    {
+      const F = fillPos.array, o = i * 9;
+      for (let k = 0; k < 3; k++) {
+        const c2 = FILL[k];
+        F[o + k * 3] = X[i] + (rx * c2[0] + fx * c2[1]) * LEN;
+        F[o + k * 3 + 1] = Y[i] + (ry * c2[0] + fy * c2[1]) * LEN;
+        F[o + k * 3 + 2] = Z[i] + (rz * c2[0] + fz * c2[1]) * LEN;
+      }
+    }
     const h = Y[i];
     p3.set(X[i], 0.003, Z[i]);
-    m4.compose(p3, q.identity(), s3.set(0.06 + h * 0.1, 1.0, 0.06 + h * 0.1)); shadows.setMatrixAt(i, m4);
+    m4.compose(p3, q.identity(), s3.set(0.035 + h * 0.06, 1.0, 0.035 + h * 0.06)); shadows.setMatrixAt(i, m4);
     shadows.setColorAt(i, shCol.setRGB(Math.max(0.0, 1.0 - h * 1.1), 0.0, 0.0));
   }
-  boidGeo.instanceCount = n * SEG;
+  boidGeo.setDrawRange(0, n * SEG * 2);
+  fillGeo.setDrawRange(0, n * 3); fillPos.needsUpdate = true;
   boidPos.needsUpdate = true; boidCol.needsUpdate = true;
   shadows.count = n;
   shadows.instanceMatrix.needsUpdate = true; shadows.instanceColor.needsUpdate = true;
@@ -434,6 +537,8 @@ function updateInstances(dt) {
     r.obj.position.set(r.x, r.y, r.z);
     r.obj.rotateOnAxis(r.spin, r.rate * dt);
     r.obj.scale.setScalar(Math.max(0.001, r.r * e));
+    r.obj.updateMatrixWorld(true);
+    updateOutline(r);
   }
   updateDebris(dt);
 
@@ -442,6 +547,7 @@ function updateInstances(dt) {
   ptrSphere.visible = showPtr && !hidePtrSphere; ptrRing.visible = showPtr;
   if (showPtr) {
     ptrSphere.position.set(ptr.x, flat ? FLATY : ptr.y, ptr.z); ptrSphere.scale.setScalar(R);
+    ptrSphere.lookAt(camWorld);
     ptrRing.position.set(ptr.x, 0.004, ptr.z); ptrRing.scale.setScalar(R);
   }
 }
@@ -519,7 +625,7 @@ function previewLoop(t = 0.0) {
   const k = SIZES[sizeIx].s / 0.15;
   pcam.position.set(Math.sin(orbit) * 0.42 * k, 0.3 * k, Math.cos(orbit) * 0.42 * k);
   pcam.lookAt(0.0, 0.05 * k, 0.0);
-  pcam.updateMatrixWorld(); layout.updateMatrixWorld(true);
+  pcam.updateMatrixWorld(); layout.updateMatrixWorld(true); camWorld.copy(pcam.position);
   if (pvDown && pvLast) { const ray = pvRayOf(pvLast); setPtr(rayPoint(ray.origin, ray.direction)); }
   advance(dt); updateInstances(dt);
   prev.render(scene, pcam);
@@ -587,6 +693,7 @@ function poseToRay(pose) {
 function xrFrame(time, frame) {
   hidePtrSphere = false;
   if (frame) {
+    { const vp = frame.getViewerPose(refSpace); if (vp) { const t = vp.transform.position; camWorld.set(t.x, t.y, t.z); } }
     if (placing && hitSource) {
       const hits = frame.getHitTestResults(hitSource);
       if (hits.length) {
@@ -684,12 +791,28 @@ async function startAR() {
 ['#dock', '#ui .top', '#showui'].forEach((s) => $(s).addEventListener('beforexrselect', (e) => e.preventDefault()));
 
 // ---------------------------------------------------------------- controls
-function cycleBrush() {
-  brush = BRUSHES[(BRUSHES.indexOf(brush) + 1) % BRUSHES.length];
-  $('#brush').textContent = BRUSH_LABEL[brush]; $('#pBrush').textContent = BRUSH_LABEL[brush]; updateLabel();
+const P_HINT = {
+  attract: 'Drag on the view to attract the flock.',
+  predator: 'Drag on the view to scatter the flock.',
+  rocks: 'Click to drop a rock, click a rock to destroy it.',
+};
+// Brush cycles Attract / Predator; Rocks is a separate on/off toggle, and pressing Brush while it's on goes back to the flock brush
+let flockBrush = 'attract';
+function applyBrush() {
+  const rocksOn = brush === 'rocks';
+  $('#brush').textContent = BRUSH_LABEL[flockBrush]; $('#pBrush').textContent = BRUSH_LABEL[flockBrush];
+  $('#rocksBtn').classList.toggle('on', rocksOn); $('#pRockBrush').classList.toggle('on', rocksOn);
+  $('#rocksBtn').setAttribute('aria-pressed', rocksOn); $('#pRockBrush').setAttribute('aria-pressed', rocksOn);
+  $('#pHint').textContent = P_HINT[brush];
+  updateLabel();
   touches.clear(); ptr.on = false;
   if (session && !placing) flashHint(modeHint(), 2500);
 }
+function cycleBrush() {
+  if (brush !== 'rocks') flockBrush = flockBrush === 'attract' ? 'predator' : 'attract';
+  brush = flockBrush; applyBrush();
+}
+function toggleRocks() { brush = brush === 'rocks' ? flockBrush : 'rocks'; applyBrush(); }
 function toggleFlat() {
   setFlat(!flat);
   const t = flat ? 'Flat' : '3D';
@@ -706,9 +829,16 @@ $('#brush').addEventListener('click', cycleBrush);
 $('#pBrush').addEventListener('click', cycleBrush);
 $('#flat').addEventListener('click', toggleFlat);
 $('#pFlat').addEventListener('click', toggleFlat);
-$('#count').addEventListener('click', () => { countIx = (countIx + 1) % COUNTS.length; $('#count').textContent = COUNTS[countIx]; reset(); });
+function cycleCount() { countIx = (countIx + 1) % COUNTS.length; $('#count').textContent = COUNTS[countIx]; $('#pCount').textContent = COUNTS[countIx]; reset(); }
+$('#count').addEventListener('click', cycleCount);
+$('#pCount').addEventListener('click', cycleCount);
 $('#size').addEventListener('click', () => { sizeIx = (sizeIx + 1) % SIZES.length; $('#size').textContent = 'Size ' + SIZES[sizeIx].label; layout.scale.setScalar(SIZES[sizeIx].s); });
-$('#color').addEventListener('click', () => { pal = (pal + 1) % PALETTES.length; $('#color').textContent = PALETTES[pal].label; applyPalette(); });
+function cycleColour() { pal = (pal + 1) % PALETTES.length; $('#color').textContent = PALETTES[pal].label; $('#pColor').textContent = PALETTES[pal].label; applyPalette(); }
+$('#color').addEventListener('click', cycleColour);
+$('#pColor').addEventListener('click', cycleColour);
+$('#pClearRocks').addEventListener('click', clearRocks);
+$('#pRockBrush').addEventListener('click', toggleRocks);
+$('#rocksBtn').addEventListener('click', toggleRocks);
 $('#reset').addEventListener('click', resetAll);
 $('#pReset').addEventListener('click', resetAll);
 $('#move').addEventListener('click', () => { placing = true; root.visible = false; touches.clear(); rockTaps.length = 0; ptr.on = false; hint('Sweep slowly over the desk'); });
